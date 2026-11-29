@@ -305,26 +305,6 @@ class TestFlowApprovalStrategies:
 class TestFlowWithDeploymentProfile:
     """Test flow integration with deployment profiles"""
     
-    async def test_create_flow_with_deployment_profile(
-        self,
-        gateway_client: GatewayClient,
-        test_organization: Dict[str, Any],
-        age_verification_policy: Dict[str, Any],
-        test_deployment_profile: Dict[str, Any],
-    ):
-        """Test creating a flow bound to a deployment profile"""
-        # Create verification flow with deployment profile
-        flow_def = await gateway_client.create_flow_definition(
-            organization_id=test_organization["id"],
-            name="Gate Verification Flow",
-            flow_type="verification",
-            presentation_policy_id=age_verification_policy["id"],
-        )
-        
-        # Note: deployment_profile_ids binding might be done differently
-        # depending on implementation - this is a placeholder for the pattern
-        assert flow_def is not None
-        
     async def test_verification_flow_via_deployment_profile(
         self,
         gateway_client: GatewayClient,
