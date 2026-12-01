@@ -63,6 +63,7 @@ def test_candidate_operator_is_authenticated_before_disposable_kms_mutation() ->
     assert "MARTY_DEPLOY_RELEASE_TAG" in guarded
 
 
+@pytest.mark.parametrize("producer", ["ElevenID/marty-ui", "ElevenID/application"])
 @pytest.mark.parametrize(("identity_matches", "proof_accepted", "allowed"), [
     (True, True, True),
     (False, True, False),
@@ -70,7 +71,7 @@ def test_candidate_operator_is_authenticated_before_disposable_kms_mutation() ->
 ])
 def test_actual_candidate_operator_admission_block(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-    identity_matches: bool, proof_accepted: bool, allowed: bool,
+    identity_matches: bool, proof_accepted: bool, allowed: bool, producer: str,
 ) -> None:
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     step = next(item for item in workflow["jobs"]["run-lane"]["steps"]
@@ -91,7 +92,7 @@ def test_actual_candidate_operator_admission_block(
     environment = tmp_path / "github-env"
     for name, value in {"GITHUB_SHA": "a" * 40, "CANDIDATE_TAG": "v1.2.3",
                         "GITHUB_RUN_ID": "99", "GITHUB_RUN_ATTEMPT": "1",
-                        "GITHUB_ENV": str(environment)}.items():
+                        "GITHUB_ENV": str(environment), "GITHUB_REPOSITORY": producer}.items():
         monkeypatch.setenv(name, value)
     observed = {}
     executed = []
@@ -127,12 +128,20 @@ def test_actual_candidate_operator_admission_block(
     assert observed["workflow"] == ".github/workflows/cd.yml"
     assert observed["source_sha"] == "a" * 40
     assert observed["run_id"] == 99 and observed["run_attempt"] == 1
+    if producer == "ElevenID/application":
+        assert observed["producer_repository"] == producer
+    else:
+        assert "producer_repository" not in observed
     assert executed == ([] if not proof_accepted else [[str(binary), "--build-identity"]])
 
 
 @pytest.mark.parametrize(("overrides", "allowed"), [
     ({}, True),
     ({"GITHUB_REPOSITORY": "other/product"}, False),
+    ({"GITHUB_REPOSITORY": "ElevenID/application", "GITHUB_REPOSITORY_ID": "1140864197"}, True),
+    ({"GITHUB_REPOSITORY": "ElevenID/application", "GITHUB_REPOSITORY_ID": ""}, False),
+    ({"GITHUB_REPOSITORY": "ElevenID/application", "GITHUB_REPOSITORY_ID": "1140864198"}, False),
+    ({"GITHUB_REPOSITORY": "AnotherOrg/application", "GITHUB_REPOSITORY_ID": "1140864197"}, False),
     ({"GITHUB_REF": "refs/heads/feature"}, False),
     ({"LANE": "oid4vci-issuer"}, False),
     ({"CANDIDATE_ARTIFACT": "stack-release-official-candidate-98"}, False),
