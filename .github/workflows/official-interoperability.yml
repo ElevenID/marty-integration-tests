@@ -92,7 +92,10 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "$CANDIDATE_ARTIFACT" ]; then
-            test "$GITHUB_REPOSITORY" = ElevenID/marty-ui
+            if [ "$GITHUB_REPOSITORY" != ElevenID/marty-ui ]; then
+              test "$GITHUB_REPOSITORY" = ElevenID/application
+              test "${GITHUB_REPOSITORY_ID:-}" = 1140864197
+            fi
             test "$GITHUB_REF" = refs/heads/main
             test "$LANE" = all
             test "$CANDIDATE_ARTIFACT" = "stack-release-official-candidate-$GITHUB_RUN_ID"
@@ -172,6 +175,7 @@ jobs:
           python scripts/official_stack_release.py materialize-candidate
           --manifest work/candidate/stack-manifest.json
           --tag "$CANDIDATE_TAG" --source-sha "$GITHUB_SHA"
+          --producer-repository "$GITHUB_REPOSITORY"
           --manifest-sha256 "$CANDIDATE_MANIFEST_SHA256"
           --output-dir work/stack --metadata-output work/stack/stack-metadata.json
 
@@ -199,7 +203,7 @@ jobs:
         if: inputs.candidate_artifact != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: ElevenID/marty-ui
+          repository: ${{ github.repository }}
           ref: ${{ github.sha }}
           path: work/marty-ui
           persist-credentials: false
@@ -242,9 +246,12 @@ jobs:
           binary = Path('work/candidate-operator/marty-deploy-linux-amd64').resolve()
           proof = Path('work/candidate-operator-proof/marty-deploy-linux-amd64.provenance.jsonl').resolve()
           gh = Path(shutil.which('gh') or '').resolve()
+          producer = os.environ['GITHUB_REPOSITORY']
+          producer_args = {} if producer == 'ElevenID/marty-ui' else {'producer_repository': producer}
           verify_subject(binary, proof, gh=gh, workflow='.github/workflows/cd.yml',
                          source_sha=os.environ['GITHUB_SHA'], run_id=int(os.environ['GITHUB_RUN_ID']),
-                         run_attempt=int(os.environ['GITHUB_RUN_ATTEMPT']))
+                         run_attempt=int(os.environ['GITHUB_RUN_ATTEMPT']),
+                         **producer_args)
           identity = subprocess.run([str(binary), '--build-identity'],
                                     capture_output=True, text=True, check=True, timeout=10)
           if identity.stdout.strip() != os.environ['GITHUB_SHA'] + ':' + os.environ['CANDIDATE_TAG']:

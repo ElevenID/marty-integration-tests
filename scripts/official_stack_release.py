@@ -20,6 +20,7 @@ DEFAULT_PIN = ROOT / "conformance" / "stack-under-test.json"
 PIN_SCHEMA = "elevenid.official-stack-pin/v1"
 STACK_SCHEMA = "marty.stack/v1"
 REPOSITORY = "ElevenID/marty-ui"
+PRODUCER_REPOSITORIES = (REPOSITORY, "ElevenID/application")
 ASSET = "stack-manifest.json"
 SEMVER_TAG = re.compile(r"^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?$")
 SHA256 = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -132,8 +133,8 @@ def validate_stack_manifest(path: Path, pin: dict[str, str]) -> dict[str, object
                     "reference": f"{uri}@{digest}",
                 }
             )
-    if len(marty_components) != 1 or marty_components[0].get("repository") != REPOSITORY:
-        raise ValueError("released stack must contain exactly one ElevenID/marty-ui component")
+    if len(marty_components) != 1 or marty_components[0].get("repository") != pin["repository"]:
+        raise ValueError(f"released stack must contain exactly one marty-ui component from {pin['repository']}")
     if marty_components[0].get("commit") != pin["marty_commit"]:
         raise ValueError(
             f"released stack marty-ui commit is {marty_components[0].get('commit')}; expected {pin['marty_commit']}"
@@ -167,7 +168,7 @@ def require_gh() -> str:
 
 def materialize_candidate(
     manifest_path: Path, *, tag: str, source_sha: str, manifest_sha256: str,
-    output_dir: Path,
+    output_dir: Path, producer_repository: str = REPOSITORY,
 ) -> dict[str, object]:
     """Verify a pre-promotion CD candidate without requiring a public release.
 
@@ -175,12 +176,14 @@ def materialize_candidate(
     must come from the protected-main product release workflow. The normal
     repository-reviewed release pin is never rewritten or bypassed.
     """
+    if producer_repository not in PRODUCER_REPOSITORIES:
+        raise ValueError("unsupported candidate producer repository")
     if not SEMVER_TAG.fullmatch(tag) or not COMMIT.fullmatch(source_sha):
         raise ValueError("candidate requires an exact version and source commit")
     if not SHA256.fullmatch(manifest_sha256):
         raise ValueError("candidate requires an independent manifest sha256 digest")
     pin = {
-        "repository": REPOSITORY, "release_tag": tag, "manifest_asset": ASSET,
+        "repository": producer_repository, "release_tag": tag, "manifest_asset": ASSET,
         "manifest_sha256": manifest_sha256, "marty_commit": source_sha,
     }
     metadata = validate_stack_manifest(manifest_path, pin)
@@ -190,8 +193,8 @@ def materialize_candidate(
               allow_historical_three_image=False)
     subprocess.run([
         require_gh(), "attestation", "verify", str(manifest_path),
-        "--repo", REPOSITORY,
-        "--signer-workflow", f"{REPOSITORY}/.github/workflows/cd.yml",
+        "--repo", producer_repository,
+        "--signer-workflow", f"{producer_repository}/.github/workflows/cd.yml",
         "--source-digest", source_sha, "--source-ref", "refs/heads/main",
         "--deny-self-hosted-runners",
     ], check=True)
@@ -277,6 +280,7 @@ def parser() -> argparse.ArgumentParser:
     candidate = commands.add_parser("materialize-candidate")
     candidate.add_argument("--manifest", type=Path, required=True)
     candidate.add_argument("--tag", required=True)
+    candidate.add_argument("--producer-repository", choices=PRODUCER_REPOSITORIES, default=REPOSITORY)
     candidate.add_argument("--source-sha", required=True)
     candidate.add_argument("--manifest-sha256", required=True)
     candidate.add_argument("--output-dir", type=Path, required=True)
@@ -294,6 +298,7 @@ def main(argv: list[str] | None = None) -> int:
         metadata = materialize_candidate(
             args.manifest.resolve(), tag=args.tag, source_sha=args.source_sha,
             manifest_sha256=args.manifest_sha256, output_dir=args.output_dir.resolve(),
+            producer_repository=args.producer_repository,
         )
     else:
         resolved = resolve_pin(load_pin(args.pin.resolve()))

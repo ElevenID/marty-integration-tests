@@ -147,6 +147,35 @@ def test_candidate_rejects_wrong_independent_identity_before_attestation(
     assert not arguments["output_dir"].exists()
 
 
+def test_renamed_candidate_matches_both_manifest_and_workflow_signer(tmp_path, monkeypatch):
+    renamed = "ElevenID/application"
+    manifest = candidate_manifest(tmp_path)
+    calls = []
+    monkeypatch.setattr(release, "require_gh", lambda: "gh")
+    monkeypatch.setattr(release.subprocess, "run", lambda command, **kwargs: calls.append(command))
+    output = tmp_path / "stack"
+    with pytest.raises(ValueError, match="component from ElevenID/application"):
+        release.materialize_candidate(
+            manifest, **candidate_arguments(manifest, output), producer_repository=renamed,
+        )
+    assert calls == []
+    value = json.loads(manifest.read_bytes())
+    value["components"][0]["repository"] = renamed
+    manifest.write_text(json.dumps(value), encoding="utf-8")
+    with pytest.raises(ValueError, match="unsupported candidate producer"):
+        release.materialize_candidate(
+            manifest, **candidate_arguments(manifest, output), producer_repository="outside/application",
+        )
+    assert calls == []
+    result = release.materialize_candidate(
+        manifest, **candidate_arguments(manifest, output), producer_repository=renamed,
+    )
+    assert result["repository"] == renamed
+    assert result["stack_release"] == "marty-ui@1.2.3"
+    assert f"{renamed}/.github/workflows/cd.yml" in calls[0]
+    assert calls[0][calls[0].index("--repo") + 1] == renamed
+
+
 def test_candidate_rejects_historical_stack_without_kms_roles(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
