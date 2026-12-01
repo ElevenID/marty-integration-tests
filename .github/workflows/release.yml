@@ -78,9 +78,19 @@ jobs:
           [[ "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python scripts/check_release_lineage.py --repository "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME" --expected-commit "$GITHUB_SHA"
+      - name: Resolve application checkout by repository ID
+        id: application-checkout
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repository="$(python scripts/resolve_application_repository.py)"
+          printf 'repository=%s\n' "$repository" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: ElevenID/marty-ui
+          repository: ${{ steps.application-checkout.outputs.repository }}
           ref: ${{ env.PRODUCT_GATE_SHA }}
           path: product-gate
           fetch-depth: 0
@@ -88,12 +98,13 @@ jobs:
       - name: Authenticate the exact product gate source on protected main
         env:
           GH_TOKEN: ${{ github.token }}
+          APPLICATION_REPOSITORY: ${{ steps.application-checkout.outputs.repository }}
         shell: bash
         run: |
           set -euo pipefail
           test "$(git -C product-gate rev-parse HEAD)" = "$PRODUCT_GATE_SHA"
-          test "$(gh api repos/ElevenID/marty-ui/branches/main --jq .protected)" = true
-          main_sha="$(gh api repos/ElevenID/marty-ui/branches/main --jq .commit.sha)"
+          main_sha="$(gh api "repos/$APPLICATION_REPOSITORY/branches/main" --jq 'select(.protected == true) | .commit.sha')"
+          [[ "$main_sha" =~ ^[0-9a-f]{40}$ ]]
           git -C product-gate fetch --no-tags origin "$main_sha"
           git -C product-gate merge-base --is-ancestor "$PRODUCT_GATE_SHA" "$main_sha"
       - name: Verify the reviewed signed stack release

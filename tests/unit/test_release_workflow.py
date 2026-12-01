@@ -77,7 +77,7 @@ def test_released_gate_authenticates_same_run_and_signs_its_receipt() -> None:
     steps = gate["steps"]
     source = next(s for s in steps if s.get("name") == "Authenticate the exact product gate source on protected main")
     assert "merge-base --is-ancestor" in source["run"]
-    assert "branches/main --jq .protected" in source["run"]
+    assert "select(.protected == true) | .commit.sha" in source["run"]
     stack = next(s for s in steps if s.get("name") == "Verify the reviewed signed stack release")
     assert "official_stack_release.py materialize" in stack["run"]
     build = next(s for s in steps if s.get("name") == "Build the locked public-dependency product gate")
