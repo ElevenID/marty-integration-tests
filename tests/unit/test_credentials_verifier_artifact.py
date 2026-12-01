@@ -991,9 +991,14 @@ def valid_candidate_attestation(
     subject_digest: str,
 ) -> list[dict[str, object]]:
     run = pin["run"]
+    repository = pin["repository"]
     return [
         {
             "verificationResult": {
+                "signature": {"certificate": {
+                    "sourceRepositoryURI": f"https://github.com/{repository}",
+                    "sourceRepositoryIdentifier": str(artifact.CANDIDATE_REPOSITORY_ID),
+                }},
                 "statement": {
                     "_type": artifact.IN_TOTO_STATEMENT_V1,
                     "predicateType": artifact.SLSA_PROVENANCE_V1,
@@ -1008,13 +1013,13 @@ def valid_candidate_attestation(
                             "externalParameters": {
                                 "workflow": {
                                     "ref": pin["source_ref"],
-                                    "repository": f"https://github.com/{artifact.RUST_REPOSITORY}",
+                                    "repository": f"https://github.com/{repository}",
                                     "path": artifact.CANDIDATE_BUILD_WORKFLOW,
                                 }
                             },
                             "resolvedDependencies": [
                                 {
-                                    "uri": (f"git+https://github.com/{artifact.RUST_REPOSITORY}@{pin['source_ref']}"),
+                                    "uri": (f"git+https://github.com/{repository}@{pin['source_ref']}"),
                                     "digest": {"gitCommit": pin["commit"]},
                                 }
                             ],
@@ -1022,13 +1027,13 @@ def valid_candidate_attestation(
                         "runDetails": {
                             "builder": {
                                 "id": (
-                                    f"https://github.com/{artifact.RUST_REPOSITORY}/"
+                                    f"https://github.com/{repository}/"
                                     f"{artifact.CANDIDATE_BUILD_WORKFLOW}@{pin['source_ref']}"
                                 )
                             },
                             "metadata": {
                                 "invocationId": (
-                                    f"https://github.com/{artifact.RUST_REPOSITORY}/actions/runs/"
+                                    f"https://github.com/{repository}/actions/runs/"
                                     f"{run['id']}/attempts/{run['attempt']}"  # type: ignore[index]
                                 )
                             },
@@ -1042,6 +1047,10 @@ def valid_candidate_attestation(
 
 def valid_candidate_run_record(pin: dict[str, object]) -> dict[str, object]:
     return {
+        "id": int(pin["run"]["id"]),  # type: ignore[index]
+        "workflow_id": artifact.CANDIDATE_BUILD_WORKFLOW_ID,
+        "repository": {"id": artifact.CANDIDATE_REPOSITORY_ID, "full_name": pin["repository"]},
+        "head_repository": {"id": artifact.CANDIDATE_REPOSITORY_ID},
         "status": "completed",
         "conclusion": "success",
         "head_sha": pin["commit"],
@@ -1926,13 +1935,21 @@ def test_candidate_archive_bounded_digest_rejects_file_mutation(
         assert sum(read_sizes) == initial_size + 1
 
 
+@pytest.mark.parametrize(("signer", "current"), [
+    (artifact.RUST_REPOSITORY, artifact.RUST_REPOSITORY),
+    (artifact.RUST_REPOSITORY, artifact.APPLICATION_REPOSITORY),
+    (artifact.APPLICATION_REPOSITORY, artifact.APPLICATION_REPOSITORY),
+])
 def test_candidate_attestation_binds_exact_successful_producer_run(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    signer: str,
+    current: str,
 ) -> None:
-    pin, pin_path, archive_path, attestations = write_candidate_attestation_subjects(tmp_path)
+    pin, pin_path, archive_path, attestations = write_candidate_attestation_subjects(tmp_path, repository=signer)
     calls: list[list[str]] = []
     run_record = valid_candidate_run_record(pin)
+    run_record["repository"] = {"id": artifact.CANDIDATE_REPOSITORY_ID, "full_name": current}
 
     def run(command: list[str], **_kwargs: object) -> str:
         calls.append(command)
@@ -1955,9 +1972,9 @@ def test_candidate_attestation_binds_exact_successful_producer_run(
     assert calls[0][:3] == ["gh", "attestation", "verify"]
     assert calls[0][calls[0].index("--signer-workflow") :][:2] == [
         "--signer-workflow",
-        artifact.CANDIDATE_SIGNER_WORKFLOW,
+        f"github.com/{signer}/{artifact.CANDIDATE_BUILD_WORKFLOW}",
     ]
-    assert artifact.CANDIDATE_SIGNER_WORKFLOW.startswith("github.com/")
+    assert calls[0][calls[0].index("--repo") + 1] == signer
     assert ["--signer-digest", pin["commit"]] == calls[0][calls[0].index("--signer-digest") :][:2]
     assert "--deny-self-hosted-runners" in calls[0]
     assert calls[1][:3] == ["gh", "attestation", "verify"]
@@ -1965,7 +1982,7 @@ def test_candidate_attestation_binds_exact_successful_producer_run(
         "gh",
         "api",
         (
-            f"repos/{artifact.RUST_REPOSITORY}/actions/runs/{pin['run']['id']}"  # type: ignore[index]
+            f"repositories/{artifact.CANDIDATE_REPOSITORY_ID}/actions/runs/{pin['run']['id']}"  # type: ignore[index]
             f"/attempts/{pin['run']['attempt']}"  # type: ignore[index]
         ),
     ]
@@ -2025,9 +2042,11 @@ def test_candidate_attestation_rejects_missing_verification(
 
 
 def write_candidate_attestation_subjects(
-    tmp_path: Path,
+    tmp_path: Path, *, repository: str = artifact.RUST_REPOSITORY,
 ) -> tuple[dict[str, object], Path, Path, dict[str, list[dict[str, object]]]]:
     pin = valid_candidate_pin()
+    pin["repository"] = repository
+    pin["run"]["repository"] = repository  # type: ignore[index]
     archive_path = tmp_path / "marty-ui-services.oci.tar"
     archive_path.write_bytes(b"candidate archive")
     pin["archive"]["digest"] = artifact.file_digest(archive_path)  # type: ignore[index]
@@ -2115,6 +2134,32 @@ def test_candidate_attestation_rejects_wrong_statement_subject(
             archive_path,
             pin_raw=pin_path.read_bytes(),
         )
+
+
+@pytest.mark.parametrize("wrong_identity", ["certificate", "repository", "head_repository", "workflow_id"])
+def test_renamed_candidate_attestation_rejects_foreign_identity(tmp_path, monkeypatch, wrong_identity):
+    pin, pin_path, archive_path, attestations = write_candidate_attestation_subjects(
+        tmp_path, repository=artifact.APPLICATION_REPOSITORY
+    )
+    run_record = valid_candidate_run_record(pin)
+    if wrong_identity == "certificate":
+        result = attestations["archive"][0]["verificationResult"]
+        result["signature"]["certificate"]["sourceRepositoryIdentifier"] = "1459542519"
+    elif wrong_identity == "workflow_id":
+        run_record["workflow_id"] = artifact.CANDIDATE_BUILD_WORKFLOW_ID + 1
+    else:
+        run_record[wrong_identity] = {"id": 1459542519, "full_name": artifact.APPLICATION_REPOSITORY}
+
+    def run(command, **_kwargs):
+        if command[1:3] == ["attestation", "verify"]:
+            label = "pin" if Path(command[3]) == pin_path else "archive"
+            return json.dumps(attestations[label])
+        return json.dumps(run_record)
+
+    monkeypatch.setattr(artifact, "_run", run)
+    message = "exact attested subject" if wrong_identity == "certificate" else "repository or workflow identity"
+    with pytest.raises(ValueError, match=message):
+        artifact.verify_candidate_attestations(pin, pin_path, archive_path, pin_raw=pin_path.read_bytes())
 
 
 def test_candidate_attestation_rejects_a_failed_producer_run(
