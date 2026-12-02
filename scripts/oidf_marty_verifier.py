@@ -273,6 +273,31 @@ def authorization_request_parameters(value: str) -> tuple[str, dict[str, str]]:
     return request_uri, outer
 
 
+def verify_gateway_route(
+    gateway_url: str, request_uri: str, outer_parameters: dict[str, str]
+) -> None:
+    # The direct URL-query flow carries a response URI instead of a retrieval URI.
+    # Signed transports remain owned by the wallet, including nonce-bound POST.
+    field = "request_uri"
+    target_url = request_uri
+    if "url_query" in outer_parameters:
+        field = "response_uri"
+        responses = parse_qs(outer_parameters["url_query"]).get(field, [])
+        target_url = responses[0] if len(responses) == 1 else ""
+    gateway = urlparse(gateway_url)
+    target = urlparse(target_url)
+    if (
+        gateway.scheme != "https"
+        or not gateway.hostname
+        or target.scheme != "https"
+        or target.username is not None
+        or target.password is not None
+        or target.fragment
+        or (target.hostname, target.port or 443) != (gateway.hostname, gateway.port or 443)
+    ):
+        raise ValueError(f"Marty {field} does not use the configured public gateway")
+
+
 def decode_request_object(request_uri: str, *, insecure: bool) -> dict[str, Any]:
     status, raw = request_json(
         request_uri,
@@ -413,6 +438,9 @@ def main() -> int:
         },
     )
     request_uri, outer_parameters = authorization_request_parameters(authorization_request)
+    gateway = os.environ.get("OIDF_MARTY_GATEWAY_URL", "").strip()
+    if gateway:
+        verify_gateway_route(gateway, request_uri, outer_parameters)
     try:
         call_mock_wallet(
             endpoint,
