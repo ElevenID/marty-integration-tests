@@ -143,10 +143,20 @@ jobs:
           python -m pip install --disable-pip-version-check --no-deps --no-index "$wheel"
           python -c "from marty_rs import _marty_rs; assert callable(_marty_rs.didcomm_decrypt); assert callable(_marty_rs.didcomm_decrypt_authcrypt)"
 
+      - name: Resolve application checkout by repository ID
+        id: application-checkout
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repository="$(python scripts/resolve_application_repository.py)"
+          printf 'repository=%s\n' "$repository" >> "$GITHUB_OUTPUT"
+
       - name: Checkout released deployment adapter
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: ElevenID/marty-ui
+          repository: ${{ steps.application-checkout.outputs.repository }}
           ref: 3ff1328d163f2dca38e369f17bda77b6334808eb
           path: work/marty-ui
           persist-credentials: false
