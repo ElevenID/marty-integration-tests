@@ -73,7 +73,7 @@ EXPECTED_REPOSITORY = "ElevenID/marty-credentials"
 EXPECTED_IMAGE_URI = "ghcr.io/elevenid/marty-credentials-verification"
 RUST_REPOSITORY = "ElevenID/marty-ui"
 APPLICATION_REPOSITORY = "ElevenID/application"
-CANDIDATE_REPOSITORIES = (RUST_REPOSITORY, APPLICATION_REPOSITORY)
+APPLICATION_REPOSITORIES = (RUST_REPOSITORY, APPLICATION_REPOSITORY)
 CANDIDATE_REPOSITORY_ID = 1140864197
 CANDIDATE_BUILD_WORKFLOW_ID = 346930832
 RUST_IMAGE_URI = "ghcr.io/elevenid/marty-ui-oss/services"
@@ -453,7 +453,11 @@ def _parse_pin(raw: bytes, *, expected_state: str) -> dict[str, Any]:
     _require(isinstance(value, dict), "artifact pin must be a JSON object")
     target = artifact_target(value)
     _require(value.get("state") == expected_state, f"artifact pin must be {expected_state}")
-    repositories = CANDIDATE_REPOSITORIES if value["schema"] == CANDIDATE_PIN_SCHEMA else (target.repository,)
+    repositories = (
+        APPLICATION_REPOSITORIES
+        if value["schema"] in {CANDIDATE_PIN_SCHEMA, TRANSACTION_PIN_SCHEMA}
+        else (target.repository,)
+    )
     _require(value.get("repository") in repositories, "artifact repository does not match its schema")
     _require(bool(COMMIT.fullmatch(str(value.get("commit", "")))), "commit must be a full lowercase SHA")
 
@@ -637,6 +641,7 @@ def create_transaction_pin(
     commit: str,
     image_digest: str,
     sbom_path: Path,
+    repository: str = RUST_REPOSITORY,
 ) -> dict[str, Any]:
     sbom_raw = _read_bounded_regular_file(
         sbom_path,
@@ -646,7 +651,7 @@ def create_transaction_pin(
     value = {
         "schema": TRANSACTION_PIN_SCHEMA,
         "state": "transaction",
-        "repository": RUST_REPOSITORY,
+        "repository": repository,
         "transaction_id": transaction_id,
         "version": version,
         "commit": commit,
@@ -4233,6 +4238,7 @@ def parser() -> argparse.ArgumentParser:
     candidate_comparison.add_argument("--evidence", type=Path, required=True)
     transaction_pin = commands.add_parser("create-transaction-pin")
     transaction_pin.add_argument("--transaction-id", required=True)
+    transaction_pin.add_argument("--repository", choices=APPLICATION_REPOSITORIES, default=RUST_REPOSITORY)
     transaction_pin.add_argument("--version", required=True)
     transaction_pin.add_argument("--commit", required=True)
     transaction_pin.add_argument("--image-digest", required=True)
@@ -4284,6 +4290,7 @@ def main(argv: list[str] | None = None) -> int:
             commit=args.commit,
             image_digest=args.image_digest,
             sbom_path=args.sbom.resolve(),
+            repository=args.repository,
         )
         write_immutable_pin(destination, pin)
         print(json.dumps(pin, sort_keys=True))
