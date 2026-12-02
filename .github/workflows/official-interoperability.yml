@@ -92,10 +92,11 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "$CANDIDATE_ARTIFACT" ]; then
-            if [ "$GITHUB_REPOSITORY" != ElevenID/marty-ui ]; then
-              test "$GITHUB_REPOSITORY" = ElevenID/application
-              test "${GITHUB_REPOSITORY_ID:-}" = 1140864197
-            fi
+            case "$GITHUB_REPOSITORY" in
+              ElevenID/marty-ui|ElevenID/application) ;;
+              *) exit 1 ;;
+            esac
+            test "${GITHUB_REPOSITORY_ID:-}" = 1140864197
             test "$GITHUB_REF" = refs/heads/main
             test "$LANE" = all
             test "$CANDIDATE_ARTIFACT" = "stack-release-official-candidate-$GITHUB_RUN_ID"
