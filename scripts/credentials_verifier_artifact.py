@@ -713,7 +713,7 @@ def _assert_candidate_runtime_config(runtime_config: Any, pin: dict[str, Any]) -
             "org.opencontainers.image.version": labels.get("org.opencontainers.image.version"),
         }
         == {
-            "org.opencontainers.image.source": "https://github.com/ElevenID/marty-ui",
+            "org.opencontainers.image.source": f"https://github.com/{pin['repository']}",
             "org.opencontainers.image.revision": pin["commit"],
             "org.opencontainers.image.version": pin["version"],
         },
@@ -1595,6 +1595,8 @@ def validate_candidate_inputs(
                 "SERVICE_NAME": "verification",
                 "MARTY_RELEASE_VERSION": pin["version"],
                 "MARTY_UI_SHA": pin["commit"],
+                **({"APPLICATION_SOURCE_REPOSITORY": pin["repository"]}
+                   if pin["repository"] == APPLICATION_REPOSITORY else {}),
             },
         },
         "candidate build metadata changed",
@@ -2026,7 +2028,7 @@ def validate_sbom(path: Path, pin: dict[str, Any], *, raw: bytes | None = None) 
             _require(name not in property_values, "candidate SBOM image property is duplicated")
             property_values[name] = property_value
         expected_labels = {
-            "syft:image:labels:org.opencontainers.image.source": "https://github.com/ElevenID/marty-ui",
+            "syft:image:labels:org.opencontainers.image.source": f"https://github.com/{pin['repository']}",
             "syft:image:labels:org.opencontainers.image.revision": pin["commit"],
             "syft:image:labels:org.opencontainers.image.version": pin["version"],
         }

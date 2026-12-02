@@ -173,7 +173,7 @@ def valid_rust_sbom(pin: dict[str, object] | None = None) -> dict[str, object]:
             "properties": [
                 {
                     "name": "syft:image:labels:org.opencontainers.image.source",
-                    "value": "https://github.com/ElevenID/marty-ui",
+                    "value": f"https://github.com/{pin['repository']}",
                 },
                 {
                     "name": "syft:image:labels:org.opencontainers.image.revision",
@@ -798,6 +798,7 @@ def write_oci_archive(
     pin: dict[str, object],
     *,
     revision: str | None = None,
+    source_label: str | None = None,
     platform: dict[str, str] | None = None,
     corrupt_layer_digest: bool = False,
     config_media_type: str = "application/vnd.oci.image.config.v1+json",
@@ -821,7 +822,7 @@ def write_oci_archive(
     unreferenced_regular: bool = False,
 ) -> None:
     labels = {
-        "org.opencontainers.image.source": "https://github.com/ElevenID/marty-ui",
+        "org.opencontainers.image.source": source_label or f"https://github.com/{pin['repository']}",
         "org.opencontainers.image.revision": revision or str(pin["commit"]),
         "org.opencontainers.image.version": str(pin["version"]),
     }
@@ -938,8 +939,12 @@ def write_oci_archive(
     pin["image"]["config_digest"] = config_descriptor["digest"]  # type: ignore[index]
 
 
-def write_candidate_bundle(tmp_path: Path) -> tuple[dict[str, object], dict[str, Path]]:
+def write_candidate_bundle(
+    tmp_path: Path, repository: str = artifact.RUST_REPOSITORY
+) -> tuple[dict[str, object], dict[str, Path]]:
     pin = valid_candidate_pin()
+    pin["repository"] = repository
+    pin["run"]["repository"] = repository
     paths = {
         "archive": tmp_path / "marty-ui-services.oci.tar",
         "sbom": tmp_path / "marty-ui-services-sbom.cdx.json",
@@ -969,6 +974,8 @@ def write_candidate_bundle(tmp_path: Path) -> tuple[dict[str, object], dict[str,
                 "SERVICE_NAME": "verification",
                 "MARTY_RELEASE_VERSION": pin["version"],
                 "MARTY_UI_SHA": pin["commit"],
+                **({"APPLICATION_SOURCE_REPOSITORY": repository}
+                   if repository == artifact.APPLICATION_REPOSITORY else {}),
             },
         },
         "image": pin["image"],
@@ -1132,8 +1139,19 @@ def test_candidate_pin_rejects_release_or_mutable_coordinates(
         )
 
 
-def test_candidate_inputs_bind_archive_sbom_and_provenance(tmp_path: Path) -> None:
-    pin, paths = write_candidate_bundle(tmp_path)
+def test_renamed_candidate_archive_rejects_historical_source_label(tmp_path):
+    pin = valid_candidate_pin()
+    pin["repository"] = artifact.APPLICATION_REPOSITORY
+    pin["run"]["repository"] = artifact.APPLICATION_REPOSITORY
+    archive = tmp_path / "candidate.tar"
+    write_oci_archive(archive, pin, source_label=f"https://github.com/{artifact.RUST_REPOSITORY}")
+    with pytest.raises(ValueError, match="candidate image source labels changed"):
+        artifact.inspect_oci_archive(archive, pin)
+
+
+@pytest.mark.parametrize("repository", artifact.APPLICATION_REPOSITORIES)
+def test_candidate_inputs_bind_archive_sbom_and_provenance(tmp_path: Path, repository: str) -> None:
+    pin, paths = write_candidate_bundle(tmp_path, repository)
     loaded = artifact.load_pin(
         write_pin(tmp_path / "candidate.json", pin),
         expected_state="candidate",
