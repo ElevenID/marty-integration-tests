@@ -18,6 +18,20 @@ WORKFLOW = ROOT / ".github" / "workflows" / "official-interoperability.yml"
 PYTHON_LOCK = ROOT / "requirements" / "official-py312.lock"
 
 
+def test_candidate_qualification_concurrency_is_version_scoped() -> None:
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    concurrency = workflow["concurrency"]
+    assert concurrency["group"] == (
+        "official-interoperability-"
+        "${{ inputs.candidate_artifact != '' && format('candidate-{0}', inputs.candidate_tag) || github.ref }}"
+        "-${{ inputs.lane || 'all' }}"
+    )
+    assert concurrency["cancel-in-progress"] is False
+    strategy = workflow["jobs"]["run-lane"]["strategy"]
+    assert strategy["fail-fast"] is False
+    assert "max-parallel" not in strategy
+
+
 def test_tag_collection_preserves_raw_results_for_independent_gate() -> None:
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     steps = workflow["jobs"]["run-lane"]["steps"]
