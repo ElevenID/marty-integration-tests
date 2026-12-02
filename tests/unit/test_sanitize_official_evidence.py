@@ -18,6 +18,25 @@ sanitizer = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(sanitizer)
 
 
+def test_gateway_runtime_evidence_is_bound_to_attested_services(tmp_path: Path) -> None:
+    reference = "ghcr.io/elevenid/marty-ui/services@sha256:" + "a" * 64
+    receipt = {"image_reference": reference, "image_id": "sha256:" + "b" * 64}
+    (tmp_path / "gateway-runtime.json").write_text(json.dumps(receipt), encoding="utf-8")
+    stack = tmp_path / "stack.json"
+    stack.write_text(json.dumps({"images": [{"reference": reference}]}), encoding="utf-8")
+    summary = sanitizer.build_summary(
+        tmp_path, lane="oid4vci-issuer", harness_commit="c" * 40, exit_code=0,
+        stack_metadata=stack,
+    )
+    assert summary["gateway_runtime"] == receipt
+    stack.write_text(json.dumps({"images": []}), encoding="utf-8")
+    with pytest.raises(ValueError, match="does not appear in the attested stack"):
+        sanitizer.build_summary(
+            tmp_path, lane="oid4vci-issuer", harness_commit="c" * 40, exit_code=0,
+            stack_metadata=stack,
+        )
+
+
 def test_local_native_functional_result_cannot_enter_official_release_summary(tmp_path: Path) -> None:
     evidence = {"schema": "elevenid.official-interop-evidence/v1",
                 "runtime_scope": "LOCAL_FUNCTIONAL_ONLY", "release_qualified": False,

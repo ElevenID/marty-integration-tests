@@ -71,7 +71,8 @@ def test_certificate_refresh_scopes_attestation_authority_to_native_launcher(
     })
     certificate = {"VERIFIER_X509_CERT_PEM": "synthetic-public-certificate"}
     monkeypatch.setattr(module, "load_verifier_environment", lambda *_a: certificate)
-    monkeypatch.setattr(module, "wait_for_public_stack", lambda *_a: None)
+    gateway_checks: list[dict[str, str]] = []
+    monkeypatch.setattr(module, "wait_for_lane_gateway", lambda _args, env: gateway_checks.append(env))
     observed: list[tuple[list[str], dict[str, str]]] = []
 
     def capture(command: list[str], **options: Any) -> SimpleNamespace:
@@ -94,3 +95,4 @@ def test_certificate_refresh_scopes_attestation_authority_to_native_launcher(
     assert set(environment) & GITHUB_AUTH_KEYS == {"GH_TOKEN"}
     assert environment["GH_TOKEN"] == "synthetic-trusted-startup-authority"
     assert not set(observed[1][1]) & GITHUB_AUTH_KEYS
+    assert gateway_checks == [{**incoming, **certificate}]

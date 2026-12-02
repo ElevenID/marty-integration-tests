@@ -19,6 +19,44 @@ SPEC.loader.exec_module(lane)
 eudi_material = importlib.import_module("eudi_test_material")
 
 
+@pytest.mark.parametrize("edge_matches", [True, False])
+def test_released_lane_gateway_matches_pinned_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, edge_matches: bool,
+) -> None:
+    reference = "ghcr.io/elevenid/marty-ui/services@sha256:" + "a" * 64
+    image_id = "sha256:" + "b" * 64
+    gateway, edge = "1" * 64, "2" * 64
+    args = SimpleNamespace(run_id="official-test", output_dir=tmp_path)
+    environment = {"MARTY_SERVICES_IMAGE": reference}
+    monkeypatch.setattr(lane, "wait_for_public_stack", lambda _environment: None)
+
+    def docker(command: list[str], **_kwargs: object) -> SimpleNamespace:
+        if command[:3] == ["docker", "image", "inspect"]:
+            assert command[-1] == reference
+            return SimpleNamespace(returncode=0, stdout=image_id)
+        if command[1] == "ps":
+            assert "label=com.docker.compose.project=marty-conformance-official-test" in command
+            container = gateway if command[-1].endswith("=gateway") else edge
+            return SimpleNamespace(returncode=0, stdout=container)
+        assert command[:3] == ["docker", "container", "inspect"]
+        matches = command[-1] == gateway or edge_matches
+        actual = image_id if matches else "sha256:" + "c" * 64
+        return SimpleNamespace(returncode=0, stdout=f"{reference} {actual} true")
+
+    monkeypatch.setattr(lane.subprocess, "run", docker)
+    receipt = tmp_path / "raw" / "gateway-runtime.json"
+    if edge_matches:
+        lane.wait_for_lane_gateway(args, environment)
+        assert json.loads(receipt.read_text(encoding="utf-8")) == {
+            "image_reference": reference,
+            "image_id": image_id,
+        }
+    else:
+        with pytest.raises(RuntimeError, match="oidf-tls-proxy image"):
+            lane.wait_for_lane_gateway(args, environment)
+        assert not receipt.exists()
+
+
 def stack_binding_fixture(tmp_path: Path) -> tuple[Path, dict[str, object], dict[str, str]]:
     references = {
         "MARTY_UI_IMAGE": "ghcr.io/elevenid/marty-ui-oss/ui@sha256:" + "1" * 64,
@@ -305,7 +343,7 @@ def test_w3c_lane_emits_issuance_diagnostic_when_the_official_suite_fails(
     diagnostics: list[str] = []
 
     monkeypatch.setattr(lane, "run", lambda *_args, **_kwargs: next(exit_codes))
-    monkeypatch.setattr(lane, "wait_for_public_stack", lambda _environment: None)
+    monkeypatch.setattr(lane, "wait_for_lane_gateway", lambda _args, _environment: None)
     monkeypatch.setattr(
         lane,
         "bootstrap_fixtures",
@@ -837,7 +875,7 @@ def test_oid4vci_lane_runs_official_plan_through_public_issuance(
         return 0
 
     monkeypatch.setattr(lane, "run", fake_run)
-    monkeypatch.setattr(lane, "wait_for_public_stack", lambda _environment: None)
+    monkeypatch.setattr(lane, "wait_for_lane_gateway", lambda _args, _environment: None)
     monkeypatch.setattr(
         lane,
         "bootstrap_fixtures",
@@ -890,7 +928,7 @@ def test_oidf_lane_binds_the_disposable_trust_profile_to_the_real_flow(
         return 0
 
     monkeypatch.setattr(lane, "run", fake_run)
-    monkeypatch.setattr(lane, "wait_for_public_stack", lambda _environment: None)
+    monkeypatch.setattr(lane, "wait_for_lane_gateway", lambda _args, _environment: None)
     monkeypatch.setattr(
         lane,
         "refresh_request_signing_certificate",
@@ -978,7 +1016,7 @@ def test_oidf_final_lane_emits_browser_runtime_diagnostic_after_browser_failure(
         return 0
 
     monkeypatch.setattr(lane, "run", fake_run)
-    monkeypatch.setattr(lane, "wait_for_public_stack", lambda _environment: None)
+    monkeypatch.setattr(lane, "wait_for_lane_gateway", lambda _args, _environment: None)
     monkeypatch.setattr(lane, "emit_oid4vp_browser_runtime_diagnostic", diagnostics.append)
     monkeypatch.setattr(
         lane,
@@ -1080,7 +1118,7 @@ def test_oidf_url_query_lane_runs_the_exact_active_direct_query_profile(
         return 0
 
     monkeypatch.setattr(lane, "run", fake_run)
-    monkeypatch.setattr(lane, "wait_for_public_stack", lambda _environment: None)
+    monkeypatch.setattr(lane, "wait_for_lane_gateway", lambda _args, _environment: None)
     discarded: list[Path] = []
     monkeypatch.setattr(lane, "discard_disposable_certificate_authority", discarded.append)
     monkeypatch.setattr(
@@ -1211,7 +1249,7 @@ def test_oidf_mdoc_lane_selects_the_iso_mdl_profile(
 
     monkeypatch.setattr(lane, "run", fake_run)
     monkeypatch.setattr(lane, "emit_mdoc_runtime_diagnostic", diagnostics.append)
-    monkeypatch.setattr(lane, "wait_for_public_stack", lambda _environment: None)
+    monkeypatch.setattr(lane, "wait_for_lane_gateway", lambda _args, _environment: None)
     monkeypatch.setattr(lane, "refresh_request_signing_certificate", lambda *_args: {})
     monkeypatch.setattr(
         lane,
@@ -1651,7 +1689,7 @@ def test_w3c_lane_uses_authenticated_public_vc_api(
 
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setattr(lane, "run", fake_run)
-    monkeypatch.setattr(lane, "wait_for_public_stack", lambda _environment: events.append("ready"))
+    monkeypatch.setattr(lane, "wait_for_lane_gateway", lambda _args, _environment: events.append("ready"))
     monkeypatch.setattr(
         lane,
         "bootstrap_fixtures",
@@ -1723,7 +1761,7 @@ def test_eudi_lane_starts_marty_haip_without_the_oidf_runner(
         return 0
 
     monkeypatch.setattr(lane, "run", fake_run)
-    monkeypatch.setattr(lane, "wait_for_public_stack", lambda _environment: None)
+    monkeypatch.setattr(lane, "wait_for_lane_gateway", lambda _args, _environment: None)
     monkeypatch.setattr(
         lane,
         "bootstrap_fixtures",
@@ -1861,7 +1899,7 @@ def test_w3c_lane_diagnoses_fixture_bootstrap_failure(
         return 0
 
     monkeypatch.setattr(lane, "run", fake_run)
-    monkeypatch.setattr(lane, "wait_for_public_stack", lambda _environment: None)
+    monkeypatch.setattr(lane, "wait_for_lane_gateway", lambda _args, _environment: None)
     monkeypatch.setattr(
         lane,
         "bootstrap_fixtures",

@@ -61,7 +61,9 @@ permissions:
   attestations: read
 
 concurrency:
-  group: official-interoperability-${{ github.ref }}-${{ inputs.lane || 'all' }}
+  # Product candidates all use main. Qualify different release tags independently.
+  group: >-
+    official-interoperability-${{ inputs.candidate_artifact != '' && format('candidate-{0}', inputs.candidate_tag) || github.ref }}-${{ inputs.lane || 'all' }}
   cancel-in-progress: false
 
 jobs:

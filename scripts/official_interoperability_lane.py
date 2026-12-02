@@ -44,7 +44,7 @@ from haip_test_certificates import (  # noqa: E402
 )
 from official_process_environment import subprocess_environment  # noqa: E402
 from official_suite_checkout import verify_checkout  # noqa: E402
-from official_suite_compose import RUN_ID  # noqa: E402
+from official_suite_compose import RUN_ID, project_names  # noqa: E402
 from oidf_mdoc_binding_audit import audit as audit_oidf_mdoc_binding  # noqa: E402
 from oidf_sd_jwt_diagnostic_audit import audit as audit_oidf_sd_jwt_diagnostics  # noqa: E402
 from render_stack_env import (  # noqa: E402
@@ -1143,6 +1143,47 @@ def wait_for_public_stack(environment: dict[str, str], *, timeout: float = 300, 
         time.sleep(poll)
 
 
+def wait_for_lane_gateway(args: argparse.Namespace, environment: dict[str, str]) -> None:
+    """Verify the public TLS boundary and its running, manifest-pinned images."""
+    if getattr(args, "local_native_functional_binding", None):
+        wait_for_public_stack(environment)
+        return
+    receipt = args.output_dir / "raw" / "gateway-runtime.json"
+    receipt.unlink(missing_ok=True)
+    wait_for_public_stack(environment)
+    reference = environment["MARTY_SERVICES_IMAGE"]
+    project = project_names(args.run_id)["marty"]
+    result = subprocess.run(
+        ["docker", "image", "inspect", "--format", "{{.Id}}", reference],
+        env=environment, text=True, capture_output=True, check=False, timeout=30,
+    )
+    image_id = result.stdout.strip()
+    if result.returncode or not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id):
+        raise RuntimeError("manifest-pinned gateway image cannot be resolved locally")
+    for service in ("gateway", "oidf-tls-proxy"):
+        selected = subprocess.run(
+            ["docker", "ps", "--quiet", "--no-trunc", "--filter",
+             f"label=com.docker.compose.project={project}", "--filter",
+             f"label=com.docker.compose.service={service}"],
+            env=environment, text=True, capture_output=True, check=False, timeout=30,
+        )
+        container = selected.stdout.strip()
+        if selected.returncode or not re.fullmatch(r"[0-9a-f]{64}", container):
+            raise RuntimeError(f"official lane must have exactly one running {service} container")
+        inspected = subprocess.run(
+            ["docker", "container", "inspect", "--format",
+             "{{.Config.Image}} {{.Image}} {{.State.Running}}", container],
+            env=environment, text=True, capture_output=True, check=False, timeout=30,
+        )
+        if inspected.returncode or inspected.stdout.strip() != f"{reference} {image_id} true":
+            raise RuntimeError(f"running {service} image does not match the official stack manifest")
+    receipt.parent.mkdir(parents=True, exist_ok=True)
+    receipt.write_text(
+        json.dumps({"image_reference": reference, "image_id": image_id}) + "\n",
+        encoding="utf-8",
+    )
+
+
 def compose_command(
     args: argparse.Namespace,
     action: str,
@@ -1333,7 +1374,7 @@ def refresh_request_signing_certificate(
     ]
     if run(command, refresh_environment, native_attestation=True):
         raise RuntimeError("released Marty stack could not adopt the disposable request-signing certificate")
-    wait_for_public_stack(refresh_environment)
+    wait_for_lane_gateway(args, refresh_environment)
     print(
         json.dumps(
             {
@@ -1510,7 +1551,7 @@ def run_oidf(args: argparse.Namespace, environment: dict[str, str]) -> int:
     result = 1
     browser_result = 0
     try:
-        wait_for_public_stack(environment)
+        wait_for_lane_gateway(args, environment)
         fixture_prefix = "oid4vp_mdoc" if mdoc else "oid4vp"
         fixtures = bootstrap_fixtures(args, environment, mode="oid4vp-mdoc" if mdoc else "oid4vp")
         public_jwk_field = f"{fixture_prefix}_request_issuer_public_jwk"
@@ -1753,7 +1794,7 @@ def run_oid4vci_issuer(
     result = 1
     native_before = None
     try:
-        wait_for_public_stack(environment)
+        wait_for_lane_gateway(args, environment)
         if local_binding:
             native_before = local_native_attestation(args, environment, "before")
         key_attestation_jwks, key_attestation_root = oidf_key_attestation_material(args.output_dir)
@@ -1875,7 +1916,7 @@ def run_w3c(args: argparse.Namespace, environment: dict[str, str]) -> int:
         if run([*base, "up"], environment, native_attestation=True):
             emit_keycloak_initializer_diagnostic(args.run_id)
             return 1
-        wait_for_public_stack(environment)
+        wait_for_lane_gateway(args, environment)
         fixtures = bootstrap_fixtures(args, environment, mode="w3c")
         mask_github_secret(fixtures["w3c_api_key"])
         suite_environment = dict(environment)
@@ -1945,7 +1986,7 @@ def run_eudi(args: argparse.Namespace, environment: dict[str, str]) -> int:
         return 1
     result = 1
     try:
-        wait_for_public_stack(environment)
+        wait_for_lane_gateway(args, environment)
         fixtures = bootstrap_fixtures(
             args,
             environment,

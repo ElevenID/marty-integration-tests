@@ -76,6 +76,7 @@ SENSITIVE_KEY = re.compile(
 JWT = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+)?\b")
 SECRET_MARKERS = ("-----BEGIN PRIVATE KEY-----", "-----BEGIN EC PRIVATE KEY-----", "sessionId=")
 HEX_DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+SERVICES_IMAGE = re.compile(r"ghcr\.io/elevenid/[a-z0-9._-]+/services@sha256:[0-9a-f]{64}")
 OFFICIAL_ID = re.compile(r"[A-Za-z0-9]{1,180}\Z")
 
 
@@ -373,6 +374,22 @@ def eudi_runtime_diagnostic_report(value: object) -> dict[str, object]:
     return value
 
 
+def gateway_runtime_report(value: object, stack: object) -> dict[str, str]:
+    if not isinstance(value, dict) or set(value) != {"image_reference", "image_id"}:
+        raise ValueError("gateway runtime evidence has unexpected fields")
+    reference, image_id = value["image_reference"], value["image_id"]
+    if not isinstance(reference, str) or not SERVICES_IMAGE.fullmatch(reference):
+        raise ValueError("gateway runtime evidence has an invalid services image reference")
+    if not isinstance(image_id, str) or not image_id.startswith("sha256:") or not HEX_DIGEST.fullmatch(image_id[7:]):
+        raise ValueError("gateway runtime evidence has an invalid image ID")
+    images = stack.get("images") if isinstance(stack, dict) else None
+    if not isinstance(images, list) or not any(
+        isinstance(image, dict) and image.get("reference") == reference for image in images
+    ):
+        raise ValueError("gateway runtime image does not appear in the attested stack")
+    return {"image_reference": reference, "image_id": image_id}
+
+
 def build_summary(
     input_dir: Path,
     *,
@@ -407,7 +424,11 @@ def build_summary(
     junit: list[dict[str, object]] = []
     browser_evidence: object | None = None
     verifier_diagnostics: object | None = None
+    gateway_runtime: dict[str, str] | None = None
     if input_dir.is_dir():
+        gateway_report = input_dir / "gateway-runtime.json"
+        if gateway_report.is_file():
+            gateway_runtime = gateway_runtime_report(load_json(gateway_report), stack)
         browser_paths = sorted(input_dir.rglob("browser-evidence.json"))
         if len(browser_paths) > 1:
             raise ValueError("official evidence contains multiple browser evidence files")
@@ -478,6 +499,7 @@ def build_summary(
         "harness_commit": harness_commit,
         "result": {"exit_code": exit_code, "passed": exit_code == 0},
         "stack": stack,
+        "gateway_runtime": gateway_runtime,
         "material": material,
         "eudi_harness_image": harness_image,
         "browser_evidence": browser_evidence,
