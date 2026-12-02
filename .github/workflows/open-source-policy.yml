@@ -17,7 +17,7 @@ jobs:
       - uses: ElevenID/.github/.github/actions/open-source-audit@8e3c9bac4b2aa7b1c49494cbf950c53b4ff55f3a
 
   dependency-review:
-    if: github.event_name == 'pull_request' && github.event.repository.private == false
+    if: github.event_name == 'pull_request' && (github.base_ref == 'main' || github.event.repository.private == false)
     uses: ElevenID/.github/.github/workflows/dependency-review.yml@9b6141e294da5c0f9254cfaa60c8934df95ec68b
     permissions:
       contents: read
