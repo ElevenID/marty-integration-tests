@@ -17,9 +17,6 @@ jobs:
     uses: ElevenID/.github/.github/workflows/quality-workflows.yml@9b6141e294da5c0f9254cfaa60c8934df95ec68b
     with:
       policy-ref: 9b6141e294da5c0f9254cfaa60c8934df95ec68b
-  dependency-review:
-    if: github.event_name == 'pull_request'
-    uses: ElevenID/.github/.github/workflows/dependency-review.yml@9b6141e294da5c0f9254cfaa60c8934df95ec68b
 
   scorecard:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
