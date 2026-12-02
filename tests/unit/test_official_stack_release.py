@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import subprocess
+import sys
 from hashlib import sha256
 from pathlib import Path
 
@@ -289,31 +290,60 @@ def test_stack_manifest_rejects_mutable_oci_uri(tmp_path: Path) -> None:
         release.validate_stack_manifest(manifest, pin)
 
 
-def test_download_checks_reviewed_hash_before_attestation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    content = stack_bytes()
-    pin = write_pin(tmp_path / "pin.json", digest=f"sha256:{sha256(content).hexdigest()}")
+@pytest.mark.parametrize(("producer", "repository"), [
+    ("ElevenID/marty-ui", "ElevenID/marty-ui"),
+    ("ElevenID/application", "ElevenID/application"),
+    ("ElevenID/marty-ui", "ElevenID/application"),
+])
+def test_download_checks_reviewed_digest_and_signer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, producer: str, repository: str,
+) -> None:
+    stack = json.loads(stack_bytes())
+    stack["components"][0]["repository"] = producer
+    content = json.dumps(stack).encode()
+    pin_path = tmp_path / "pin.json"
+    pin = write_pin(pin_path, digest=f"sha256:{sha256(content).hexdigest()}")
+    pin["repository"] = producer
+    pin_path.write_text(json.dumps(pin), encoding="utf-8")
+    reviewed = release.resolve_pin(release.load_pin(pin_path))
     output = tmp_path / "download"
     calls: list[list[str]] = []
 
-    def fake_run(command: list[str], *, check: bool) -> object:
+    def fake_run(command: list[str], *, check: bool, cwd: str | None = None) -> object:
         assert check
         calls.append(command)
         if command[1:3] == ["release", "download"]:
-            output.mkdir(parents=True, exist_ok=True)
+            assert command[command.index("--repo") + 1] == repository
             if "SHA256SUMS" in command:
                 (output / "SHA256SUMS").write_text(
                     f"{sha256(content).hexdigest()}  stack-manifest.json\n", encoding="utf-8"
                 )
             else:
                 (output / "stack-manifest.json").write_bytes(content)
+        if command[1:3] == ["attestation", "download"]:
+            assert cwd is not None
+            assert command[command.index("--repo") + 1] == repository
+            separator = "-" if sys.platform == "win32" else ":"
+            (Path(cwd) / f"sha256{separator}{sha256(content).hexdigest()}.jsonl").touch()
+        if command[1:3] == ["attestation", "verify"]:
+            assert command[command.index("--repo") + 1] == producer
+            assert command[command.index("--signer-workflow") + 1] == f"{producer}/.github/workflows/cd.yml"
+            assert command[command.index("--source-digest") + 1] == pin["marty_commit"]
+            if producer != repository:
+                assert Path(command[command.index("--bundle") + 1]).is_file()
+            else:
+                assert "--bundle" not in command
         return object()
 
     monkeypatch.setattr(release, "require_gh", lambda: "gh")
+    monkeypatch.setattr(release, "resolve_application_repository", lambda: repository)
     monkeypatch.setattr(release.subprocess, "run", fake_run)
-    assert release.download_and_attest(pin, output) == output / "stack-manifest.json"
-    assert calls[0][1:3] == ["release", "download"]
-    assert calls[1][1:3] == ["attestation", "verify"]
-    assert calls[2][1:3] == ["release", "download"]
+    manifest = release.download_and_attest(reviewed, output)
+    assert release.validate_stack_manifest(manifest, reviewed)["repository"] == producer
+    expected = [["release", "download"], ["attestation", "verify"], ["release", "download"]]
+    if producer != repository:
+        expected.insert(1, ["attestation", "download"])
+    assert [call[1:3] for call in calls] == expected
 
 
 def test_bad_download_is_deleted_and_never_attested(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -329,6 +359,7 @@ def test_bad_download_is_deleted_and_never_attested(tmp_path: Path, monkeypatch:
         return object()
 
     monkeypatch.setattr(release, "require_gh", lambda: "gh")
+    monkeypatch.setattr(release, "resolve_application_repository", lambda: "ElevenID/marty-ui")
     monkeypatch.setattr(release.subprocess, "run", fake_run)
     with pytest.raises(ValueError, match="expected"):
         release.download_and_attest(pin, output)
