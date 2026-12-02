@@ -11,14 +11,14 @@ from docker_context import docker_command
 def main() -> int:
     overlay = Path(__file__).resolve().parents[1] / "conformance" / "oidf-runner-prebuilt.compose.yml"
     command = docker_command(["compose", "--file", str(overlay), "pull", "--policy", "missing"])
-    for delay in (2, 4, 0):
+    for attempt in range(1, 4):
         result = subprocess.run(command, stderr=subprocess.PIPE, text=True, check=False)
         if result.returncode == 0:
             return 0
         print(result.stderr, file=sys.stderr)
-        if not delay or "TLS handshake timeout" not in result.stderr:
-            return result.returncode
-        time.sleep(delay)
+        if attempt == 3 or "TLS handshake timeout" not in result.stderr:
+            break
+        time.sleep(2 * attempt)
     return result.returncode
 
 
