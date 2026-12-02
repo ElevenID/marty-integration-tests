@@ -151,6 +151,8 @@ def test_actual_candidate_operator_admission_block(
 
 @pytest.mark.parametrize(("overrides", "allowed"), [
     ({}, True),
+    ({"GITHUB_REPOSITORY_ID": ""}, False),
+    ({"GITHUB_REPOSITORY_ID": "1140864198"}, False),
     ({"GITHUB_REPOSITORY": "other/product"}, False),
     ({"GITHUB_REPOSITORY": "ElevenID/application", "GITHUB_REPOSITORY_ID": "1140864197"}, True),
     ({"GITHUB_REPOSITORY": "ElevenID/application", "GITHUB_REPOSITORY_ID": ""}, False),
@@ -186,6 +188,7 @@ def test_actual_candidate_caller_guard(
     bash = str(git_bash) if os.name == "nt" and git_bash.is_file() else shutil.which("bash")
     assert bash, "Bash is required to execute the actual workflow caller guard"
     environment = {**os.environ, "GITHUB_REPOSITORY": "ElevenID/marty-ui",
+                   "GITHUB_REPOSITORY_ID": "1140864197",
                    "GITHUB_REF": "refs/heads/main", "GITHUB_RUN_ID": "99",
                    "CANDIDATE_ARTIFACT": "stack-release-official-candidate-99",
                    "CANDIDATE_MANIFEST_SHA256": "sha256:" + "a" * 64,
