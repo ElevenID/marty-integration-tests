@@ -465,6 +465,7 @@ def test_published_transaction_cli_validates_bounded_metadata_files(tmp_path: Pa
     ("mutation", "message"),
     [
         (lambda pin: pin.update(transaction_id="A" * 64), "transaction ID"),
+        (lambda pin: pin.update(repository="ElevenID/website"), "repository does not match"),
         (lambda pin: pin.update(version="v1.2.4"), "stable SemVer"),
         (lambda pin: pin.update(source_ref="refs/tags/v1.2.4"), "protected main"),
         (lambda pin: pin.update(release_tag="v1.2.4"), "must not claim"),
@@ -486,7 +487,10 @@ def test_transaction_pin_rejects_mutable_or_ambiguous_identity(
         )
 
 
-def test_create_transaction_pin_validates_and_hashes_exact_sbom_snapshot(tmp_path: Path) -> None:
+@pytest.mark.parametrize("repository", [None, "ElevenID/application"])
+def test_create_transaction_pin_validates_and_hashes_exact_sbom_snapshot(
+    tmp_path: Path, repository: str | None,
+) -> None:
     sbom_path = tmp_path / "services.cdx.json"
     sbom_path.write_text(json.dumps(valid_rust_sbom(valid_transaction_pin())), encoding="utf-8")
     pin_path = tmp_path / "transaction.json"
@@ -507,11 +511,14 @@ def test_create_transaction_pin_validates_and_hashes_exact_sbom_snapshot(tmp_pat
                 str(sbom_path),
                 "--pin",
                 str(pin_path),
+                *(["--repository", repository] if repository else []),
             ]
         )
         == 0
     )
     pin = artifact.load_pin(pin_path, expected_state="transaction")
+    assert pin["repository"] == (repository or artifact.RUST_REPOSITORY)
+    assert artifact.evidence_subject(pin)["repository"] == pin["repository"]
     assert pin["sbom"]["digest"] == artifact.file_digest(sbom_path)
     assert pin_path.read_bytes() == artifact.canonical_json(pin) + b"\n"
 
@@ -3193,9 +3200,11 @@ def test_oracle_candidate_evidence_comparison_allows_only_documented_runtime_dif
                 )
 
 
+@pytest.mark.parametrize("repository", artifact.APPLICATION_REPOSITORIES)
 def test_oracle_transaction_comparison_requires_real_positive_runtime_clearance(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    repository: str,
 ) -> None:
     harness = {
         "repository": artifact.INTEGRATION_REPOSITORY,
@@ -3204,7 +3213,7 @@ def test_oracle_transaction_comparison_requires_real_positive_runtime_clearance(
     }
     monkeypatch.setattr(artifact, "harness_subject", lambda: harness)
     oracle_pin = artifact.FROZEN_LEGACY_SAFE_SESSION_PIN
-    transaction_pin = valid_transaction_pin()
+    transaction_pin = {**valid_transaction_pin(), "repository": repository}
     common = {
         "classification": "ElevenID-owned artifact integration",
         "official_suite_invoked": False,
@@ -3264,6 +3273,12 @@ def test_oracle_transaction_comparison_requires_real_positive_runtime_clearance(
         ),
         "documented_differences": sorted(artifact.DOCUMENTED_TARGET_DIFFERENCES),
     }
+
+    other_repository = next(name for name in artifact.APPLICATION_REPOSITORIES if name != repository)
+    foreign_subject = {**transaction["subject"], "repository": other_repository}
+    transaction_path.write_text(json.dumps({**transaction, "subject": foreign_subject}), encoding="utf-8")
+    with pytest.raises(ValueError, match="transaction evidence subject changed"):
+        artifact.compare_oracle_transaction_evidence(oracle_path, transaction_path, oracle_pin, transaction_pin)
 
     for field, value, message in (
         ("release_clearance", artifact.RELEASE_CLEARANCE_BLOCKED, "did not earn"),
