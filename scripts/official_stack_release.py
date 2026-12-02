@@ -9,18 +9,20 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from hashlib import sha256
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from render_stack_env import image_map, python_artifact_map
+from resolve_application_repository import APPLICATION_NAMES, resolve_application_repository
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PIN = ROOT / "conformance" / "stack-under-test.json"
 PIN_SCHEMA = "elevenid.official-stack-pin/v1"
 STACK_SCHEMA = "marty.stack/v1"
 REPOSITORY = "ElevenID/marty-ui"
-PRODUCER_REPOSITORIES = (REPOSITORY, "ElevenID/application")
+PRODUCER_REPOSITORIES = APPLICATION_NAMES
 ASSET = "stack-manifest.json"
 SEMVER_TAG = re.compile(r"^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?$")
 SHA256 = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -41,8 +43,8 @@ def load_pin(path: Path = DEFAULT_PIN) -> dict[str, str | None]:
     data = json.loads(path.read_text(encoding="utf-8"))
     if data.get("schema") != PIN_SCHEMA:
         raise ValueError(f"stack pin must use {PIN_SCHEMA}")
-    if data.get("repository") != REPOSITORY:
-        raise ValueError(f"stack pin repository must be {REPOSITORY}")
+    if data.get("repository") not in PRODUCER_REPOSITORIES:
+        raise ValueError("stack pin repository must be an approved application producer")
     if data.get("manifest_asset") != ASSET:
         raise ValueError(f"stack pin manifest_asset must be {ASSET}")
     if not SEMVER_TAG.fullmatch(str(data.get("release_tag", ""))):
@@ -217,8 +219,33 @@ def materialize_candidate(
     return metadata
 
 
+def verify_published_attestation(gh: str, manifest: Path, pin: dict[str, str], repository: str) -> None:
+    producer = pin["repository"]
+    command = [
+        gh, "attestation", "verify", str(manifest), "--repo", producer,
+        "--signer-workflow", f"{producer}/.github/workflows/cd.yml",
+        "--source-digest", pin["marty_commit"], "--source-ref", "refs/heads/main",
+        "--deny-self-hosted-runners",
+    ]
+    if repository == producer:
+        subprocess.run(command, check=True)
+        return
+    # Fetch through the retained repository ID and verify the certificate against
+    # the recorded release producer. GitHub CLI uses the certificate's original
+    # repository name for local bundles.
+    with tempfile.TemporaryDirectory(prefix="official-stack-attestation-") as scratch:
+        subprocess.run(
+            [gh, "attestation", "download", str(manifest), "--repo", repository],
+            cwd=scratch, check=True,
+        )
+        separator = "-" if sys.platform == "win32" else ":"
+        bundle = Path(scratch) / (pin["manifest_sha256"].replace(":", separator, 1) + ".jsonl")
+        subprocess.run([*command, "--bundle", str(bundle)], check=True)
+
+
 def download_and_attest(pin: dict[str, str], output_dir: Path) -> Path:
     gh = require_gh()
+    repository = resolve_application_repository()
     output_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = output_dir / pin["manifest_asset"]
     if manifest_path.exists():
@@ -230,7 +257,7 @@ def download_and_attest(pin: dict[str, str], output_dir: Path) -> Path:
             "download",
             pin["release_tag"],
             "--repo",
-            pin["repository"],
+            repository,
             "--pattern",
             pin["manifest_asset"],
             "--dir",
@@ -247,15 +274,14 @@ def download_and_attest(pin: dict[str, str], output_dir: Path) -> Path:
     if actual != pin["manifest_sha256"]:
         manifest_path.unlink(missing_ok=True)
         raise ValueError(f"downloaded stack manifest digest is {actual}; expected {pin['manifest_sha256']}")
-    subprocess.run(
-        [gh, "attestation", "verify", str(manifest_path), "--repo", pin["repository"]],
-        check=True,
-    )
+    verify_published_attestation(gh, manifest_path, pin, repository)
+    if file_sha256(manifest_path) != actual:
+        raise ValueError("released stack manifest changed during attestation verification")
     checksums = output_dir / "SHA256SUMS"
     if checksums.exists():
         raise FileExistsError(f"refusing to reuse existing release checksums: {checksums}")
     subprocess.run(
-        [gh, "release", "download", pin["release_tag"], "--repo", pin["repository"],
+        [gh, "release", "download", pin["release_tag"], "--repo", repository,
          "--pattern", "SHA256SUMS", "--dir", str(output_dir)],
         check=True,
     )
