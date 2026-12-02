@@ -1,6 +1,10 @@
 # Marty OSS Integration Tests
 
-This repository verifies the public Marty credential stack using only released, immutable artifacts. It does not check out component source, access private repositories, or require commerce services.
+This repository tests the public Marty credential stack through its gateway.
+Standalone runs consume signed, digest-pinned release artifacts. Application
+release CI calls the same official interoperability workflow with an attested
+candidate manifest before publication. The harness checks out the deployment
+adapter at the source revision associated with the stack under test.
 
 ## What it tests
 
@@ -29,7 +33,9 @@ Billing, Square, subscription plans, and product-catalog tests live in the priva
 
 ## Run the public stack
 
-Download `stack-manifest.json` and its signature/attestation from a Marty UI release, verify it, then run:
+Download `stack-manifest.json` and its signature bundle from a Marty stack
+release. The [pinned stack release][pinned-release] includes both files.
+After verifying the manifest, run:
 
 ```bash
 pip install -e ".[dev]"
@@ -87,6 +93,14 @@ Foundation runner and the released browser product-path smoke. See
 [conformance/README.md](conformance/README.md) for the official issuer plan,
 evidence handling, certification switch, and the single monthly draft-PR
 review of every official suite pin.
+
+Release CI runs seven lanes in parallel on disposable Linux stacks. The
+lanes cover OpenID4VCI issuance, three OpenID4VP variants, HAIP, W3C VC v2
+and EUDI reference interoperability. Each uploads a sanitized summary. The
+application release gate evaluates those summaries against the exact candidate
+and retains the upstream results alongside its own qualification decision.
+See the [official interoperability workflow](.github/workflows/official-interoperability.yml)
+for the lane definitions.
 
 ## Configuration
 
@@ -166,3 +180,5 @@ MIT
 
 See the [external connector boundary](docs/external-connector-boundary.md) for
 platform test ownership and the separately owned connector qualification TODO.
+
+[pinned-release]: https://github.com/ElevenID/marty-ui/releases/tag/v1.1.274
