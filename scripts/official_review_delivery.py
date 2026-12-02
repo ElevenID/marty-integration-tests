@@ -21,10 +21,13 @@ import tarfile
 from pathlib import Path, PurePosixPath
 
 from official_review_crypto import MAX_ARCHIVE, read_regular
+from resolve_application_repository import APPLICATION_NAMES, APPLICATION_REPOSITORY_ID
 from sanitize_official_evidence import pending_review_request
 
 SCHEMA = "elevenid.private-official-review/v1"
 DELIVERY_SCHEMA = "elevenid.official-review-delivery/v1"
+OFFICIAL_REPOSITORY_IDS = dict.fromkeys(APPLICATION_NAMES, str(APPLICATION_REPOSITORY_ID))
+OFFICIAL_REPOSITORY_IDS["ElevenID/marty-integration-tests"] = "1150934389"
 RECIPIENT = re.compile(r"age1[0-9a-z]{58}\Z")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 EXECUTION_ID = re.compile(r"[A-Za-z0-9._-]{1,180}\Z")
@@ -67,9 +70,11 @@ def delivery_scope(summary: dict, execution_id: str, attempt: int) -> str:
         not isinstance(local, dict) or local.get("runId") != execution_id or local.get("releaseQualified") is not False
     ):
         raise ValueError("private local review origin does not match its actual runtime")
+    repository_id = OFFICIAL_REPOSITORY_IDS.get(os.environ.get("GITHUB_REPOSITORY", ""))
     trusted_actions = (
         os.environ.get("GITHUB_ACTIONS") == "true"
-        and os.environ.get("GITHUB_REPOSITORY") in {"ElevenID/marty-ui", "ElevenID/marty-integration-tests"}
+        and repository_id is not None
+        and os.environ.get("GITHUB_REPOSITORY_ID") == repository_id
         and os.environ.get("GITHUB_REF") == "refs/heads/main"
         and execution_id == f"{summary['lane']}-{os.environ.get('GITHUB_RUN_ID')}-{attempt}"
         and os.environ.get("GITHUB_RUN_ATTEMPT") == str(attempt)
