@@ -72,6 +72,10 @@ SLSA_PROVENANCE_V1 = "https://slsa.dev/provenance/v1"
 EXPECTED_REPOSITORY = "ElevenID/marty-credentials"
 EXPECTED_IMAGE_URI = "ghcr.io/elevenid/marty-credentials-verification"
 RUST_REPOSITORY = "ElevenID/marty-ui"
+APPLICATION_REPOSITORY = "ElevenID/application"
+CANDIDATE_REPOSITORIES = (RUST_REPOSITORY, APPLICATION_REPOSITORY)
+CANDIDATE_REPOSITORY_ID = 1140864197
+CANDIDATE_BUILD_WORKFLOW_ID = 346930832
 RUST_IMAGE_URI = "ghcr.io/elevenid/marty-ui-oss/services"
 CANDIDATE_LOCAL_IMAGE_REPOSITORY = "docker.io/elevenid/marty-ui-verification-candidate"
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
@@ -252,7 +256,6 @@ CANDIDATE_VERSION = re.compile(r"^0\.0\.0-candidate\.([0-9a-f]{12})$")
 RUN_ID = re.compile(r"^[1-9][0-9]*$")
 TRANSACTION_ID = re.compile(r"^[0-9a-f]{64}$")
 CANDIDATE_BUILD_WORKFLOW = ".github/workflows/verification-candidate-build.yml"
-CANDIDATE_SIGNER_WORKFLOW = f"github.com/{RUST_REPOSITORY}/{CANDIDATE_BUILD_WORKFLOW}"
 INTEGRATION_REPOSITORY = "ElevenID/marty-integration-tests"
 HARDENED_HARNESS_FLOOR = "f0062b4e48ea1a7a489d2576bcea0e5d1fce484b"
 EXPECTED_MIGRATION_HEAD = "202608091200"
@@ -388,7 +391,7 @@ def _validate_candidate_pin(value: dict[str, Any]) -> None:
         set(run) == {"repository", "workflow", "id", "attempt"},
         "candidate run identity shape changed",
     )
-    _require(run.get("repository") == RUST_REPOSITORY, "candidate run repository changed")
+    _require(run.get("repository") == value["repository"], "candidate run repository changed")
     _require(run.get("workflow") == CANDIDATE_BUILD_WORKFLOW, "candidate run workflow changed")
     _require(bool(RUN_ID.fullmatch(str(run.get("id", "")))), "candidate run ID must be a positive integer")
     _require(type(run.get("attempt")) is int and run["attempt"] > 0, "candidate run attempt must be positive")
@@ -450,7 +453,8 @@ def _parse_pin(raw: bytes, *, expected_state: str) -> dict[str, Any]:
     _require(isinstance(value, dict), "artifact pin must be a JSON object")
     target = artifact_target(value)
     _require(value.get("state") == expected_state, f"artifact pin must be {expected_state}")
-    _require(value.get("repository") == target.repository, "artifact repository does not match its schema")
+    repositories = CANDIDATE_REPOSITORIES if value["schema"] == CANDIDATE_PIN_SCHEMA else (target.repository,)
+    _require(value.get("repository") in repositories, "artifact repository does not match its schema")
     _require(bool(COMMIT.fullmatch(str(value.get("commit", "")))), "commit must be a full lowercase SHA")
 
     if value["schema"] == CANDIDATE_PIN_SCHEMA:
@@ -991,8 +995,10 @@ def verify_candidate_attestations(
     pin_raw: bytes,
 ) -> dict[str, dict[str, Any]]:
     run = pin["run"]
-    expected_invocation = f"https://github.com/{RUST_REPOSITORY}/actions/runs/{run['id']}/attempts/{run['attempt']}"
-    expected_builder = f"https://github.com/{RUST_REPOSITORY}/{CANDIDATE_BUILD_WORKFLOW}@{pin['source_ref']}"
+    repository = pin["repository"]
+    repository_uri = f"https://github.com/{repository}"
+    expected_invocation = f"{repository_uri}/actions/runs/{run['id']}/attempts/{run['attempt']}"
+    expected_builder = f"{repository_uri}/{CANDIDATE_BUILD_WORKFLOW}@{pin['source_ref']}"
     _require(0 < len(pin_raw) <= MAX_PIN_BYTES, "candidate pin snapshot is too large or empty")
     _require(
         _parse_pin(pin_raw, expected_state="candidate") == pin,
@@ -1033,9 +1039,9 @@ def verify_candidate_attestations(
                     "verify",
                     str(path),
                     "--repo",
-                    RUST_REPOSITORY,
+                    repository,
                     "--signer-workflow",
-                    CANDIDATE_SIGNER_WORKFLOW,
+                    f"github.com/{repository}/{CANDIDATE_BUILD_WORKFLOW}",
                     "--signer-digest",
                     pin["commit"],
                     "--source-digest",
@@ -1060,6 +1066,11 @@ def verify_candidate_attestations(
             verification_result = item.get("verificationResult")
             if not isinstance(verification_result, dict):
                 continue
+            if repository == APPLICATION_REPOSITORY:
+                certificate = (verification_result.get("signature") or {}).get("certificate") or {}
+                if (certificate.get("sourceRepositoryURI") != repository_uri
+                        or certificate.get("sourceRepositoryIdentifier") != str(CANDIDATE_REPOSITORY_ID)):
+                    continue
             statement = verification_result.get("statement")
             if not isinstance(statement, dict):
                 continue
@@ -1090,7 +1101,7 @@ def verify_candidate_attestations(
             workflow = external_parameters.get("workflow")
             dependencies = build_definition.get("resolvedDependencies")
             source_dependency = {
-                "uri": f"git+https://github.com/{RUST_REPOSITORY}@{pin['source_ref']}",
+                "uri": f"git+{repository_uri}@{pin['source_ref']}",
                 "digest": {"gitCommit": pin["commit"]},
             }
             if (
@@ -1098,7 +1109,7 @@ def verify_candidate_attestations(
                 and workflow
                 == {
                     "ref": pin["source_ref"],
-                    "repository": f"https://github.com/{RUST_REPOSITORY}",
+                    "repository": f"{repository_uri}",
                     "path": CANDIDATE_BUILD_WORKFLOW,
                 }
                 and source_dependency in dependencies
@@ -1132,12 +1143,24 @@ def verify_candidate_attestations(
             [
                 "gh",
                 "api",
-                f"repos/{RUST_REPOSITORY}/actions/runs/{run['id']}/attempts/{run['attempt']}",
+                f"repositories/{CANDIDATE_REPOSITORY_ID}/actions/runs/{run['id']}/attempts/{run['attempt']}",
             ],
             label="verify candidate producer run",
         )
     )
     _require(isinstance(run_record, dict), "candidate producer run response changed")
+    repository_record = run_record.get("repository") or {}
+    _require(
+        run_record.get("id") == int(run["id"])
+        and run_record.get("workflow_id") == CANDIDATE_BUILD_WORKFLOW_ID
+        and repository_record.get("id") == CANDIDATE_REPOSITORY_ID
+        and (run_record.get("head_repository") or {}).get("id") == CANDIDATE_REPOSITORY_ID
+        and (
+            repository_record.get("full_name") == repository
+            or (repository == RUST_REPOSITORY and repository_record.get("full_name") == APPLICATION_REPOSITORY)
+        ),
+        "candidate producer repository or workflow identity changed",
+    )
     status = run_record.get("status")
     conclusion = run_record.get("conclusion")
     _require(
