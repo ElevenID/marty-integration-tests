@@ -116,12 +116,16 @@ def test_decrypted_links_and_duplicate_members_are_rejected(kind: bytes | str) -
 
 def test_imported_local_or_foreign_packets_cannot_claim_official_run_origin(monkeypatch: pytest.MonkeyPatch) -> None:
     summary = {"lane": "haip"}
-    for key in ["GITHUB_ACTIONS", "GITHUB_REPOSITORY", "GITHUB_REF", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"]:
+    for key in [
+        "GITHUB_ACTIONS", "GITHUB_REPOSITORY", "GITHUB_REPOSITORY_ID",
+        "GITHUB_REF", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT",
+    ]:
         monkeypatch.delenv(key, raising=False)
     assert delivery.delivery_scope(summary, "haip-17-1", 1) == "LOCAL_DEVELOPER_FEEDBACK"
     for key, value in {
         "GITHUB_ACTIONS": "true",
         "GITHUB_REPOSITORY": "ElevenID/marty-ui",
+        "GITHUB_REPOSITORY_ID": "1140864197",
         "GITHUB_REF": "refs/heads/main",
         "GITHUB_RUN_ID": "17",
         "GITHUB_RUN_ATTEMPT": "1",
@@ -131,5 +135,13 @@ def test_imported_local_or_foreign_packets_cannot_claim_official_run_origin(monk
     assert delivery.delivery_scope(summary, "haip-18-1", 1) == "LOCAL_DEVELOPER_FEEDBACK"
     native = {**summary, "local_runtime_binding": {"runId": "haip-17-1", "releaseQualified": False}}
     assert delivery.delivery_scope(native, "haip-17-1", 1) == "LOCAL_DEVELOPER_FEEDBACK"
+    monkeypatch.setenv("GITHUB_REPOSITORY", "ElevenID/application")
+    assert delivery.delivery_scope(summary, "haip-17-1", 1) == "OFFICIAL_RUN_REVIEW_ONLY"
+    monkeypatch.delenv("GITHUB_REPOSITORY_ID")
+    assert delivery.delivery_scope(summary, "haip-17-1", 1) == "LOCAL_DEVELOPER_FEEDBACK"
+    monkeypatch.setenv("GITHUB_REPOSITORY_ID", "1150934389")
+    assert delivery.delivery_scope(summary, "haip-17-1", 1) == "LOCAL_DEVELOPER_FEEDBACK"
+    monkeypatch.setenv("GITHUB_REPOSITORY", "ElevenID/marty-integration-tests")
+    assert delivery.delivery_scope(summary, "haip-17-1", 1) == "OFFICIAL_RUN_REVIEW_ONLY"
     monkeypatch.setenv("GITHUB_REPOSITORY", "other/repository")
     assert delivery.delivery_scope(summary, "haip-17-1", 1) == "LOCAL_DEVELOPER_FEEDBACK"
