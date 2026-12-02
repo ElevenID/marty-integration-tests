@@ -370,3 +370,38 @@ def test_active_module_official_wallet_submission_failure_remains_fatal(
 
     with pytest.raises(oidf_verifier.OfficialWalletSubmissionError, match="runner unavailable"):
         oidf_verifier.main()
+
+
+@pytest.mark.parametrize(
+    ("authorization_request", "field"),
+    [
+        ("https://flow:18443/request.jwt", "request_uri"),
+        ("https://marty.example:443/request.jwt", "request_uri"),
+        ("openid4vp://authorize?response_uri=https%3A%2F%2Fflow%2Fsubmit", "response_uri"),
+        ("openid4vp://authorize?client_id=verifier", "response_uri"),
+    ],
+)
+def test_candidate_verifier_rejects_wrong_gateway_before_wallet_submission(
+    monkeypatch: pytest.MonkeyPatch, authorization_request: str, field: str
+) -> None:
+    configure_main(monkeypatch, authorization_request)
+    monkeypatch.setenv("OIDF_MARTY_GATEWAY_URL", "https://marty.example:18443")
+
+    def unexpected_submission(*args, **kwargs):
+        pytest.fail("module was contacted after the candidate gateway check failed")
+
+    monkeypatch.setattr(oidf_verifier, "call_mock_wallet", unexpected_submission)
+    with pytest.raises(ValueError, match=f"Marty {field} does not use the configured public gateway"):
+        oidf_verifier.main()
+
+
+@pytest.mark.parametrize(
+    "authorization_request",
+    [
+        "https://marty.example:18443/request.jwt",
+        "openid4vp://authorize?response_uri=https%3A%2F%2Fmarty.example%3A18443%2Fsubmit",
+    ],
+)
+def test_candidate_verifier_accepts_public_gateway_routes(authorization_request: str) -> None:
+    request_uri, outer = oidf_verifier.authorization_request_parameters(authorization_request)
+    oidf_verifier.verify_gateway_route("https://marty.example:18443", request_uri, outer)

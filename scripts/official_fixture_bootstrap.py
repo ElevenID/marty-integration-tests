@@ -948,12 +948,23 @@ def create_disposable_vc_api_key(
 def oid4vci_configuration_id(
     metadata: object,
     *,
+    gateway_url: str,
+    organization_id: str,
     expected_format: str,
     expected_vct: str,
 ) -> str:
     """Resolve the unique public configuration advertised for the fixture."""
     if not isinstance(metadata, dict):
         raise RuntimeError("public OID4VCI metadata is not an object")
+    gateway = gateway_url.rstrip("/")
+    issuer = f"{gateway}/org/{organization_id}"
+    for field, expected in (
+        ("credential_issuer", issuer),
+        ("authorization_servers", [issuer]),
+        ("credential_endpoint", f"{gateway}/v1/issuance/credential"),
+    ):
+        if metadata.get(field) != expected:
+            raise RuntimeError(f"public OID4VCI metadata has unexpected {field} for the candidate gateway")
     configurations = metadata.get("credential_configurations_supported")
     if not isinstance(configurations, dict):
         raise RuntimeError("public OID4VCI metadata has no credential_configurations_supported")
@@ -1342,6 +1353,8 @@ def bootstrap(
             )
             credential_configuration_id = oid4vci_configuration_id(
                 issuer_metadata,
+                gateway_url=gateway_url,
+                organization_id=organization_id,
                 expected_format="dc+sd-jwt",
                 expected_vct=str(created_template_payload["vct"]),
             )
