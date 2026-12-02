@@ -301,7 +301,9 @@ jobs:
 
       - name: Checkout exact OIDF runner
         if: matrix.lane == 'oid4vci-issuer' || matrix.lane == 'oid4vp-final' || matrix.lane == 'oid4vp-url-query' || matrix.lane == 'oid4vp-mdoc' || matrix.lane == 'haip'
-        run: python scripts/official_suite_checkout.py --suite oidf --output work/oidf-runner
+        run: |
+          python scripts/official_suite_checkout.py --suite oidf --output work/oidf-runner
+          python scripts/pull_oidf_runner_images.py
 
       - name: Checkout exact W3C suite
         if: matrix.lane == 'w3c-v2'
