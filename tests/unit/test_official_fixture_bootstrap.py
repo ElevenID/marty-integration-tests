@@ -107,6 +107,36 @@ def test_attested_fixture_rejects_an_existing_or_unproven_identity(created: obje
         fixtures.issuer_identity_response(response, require_fresh=True)
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("credential_issuer", "https://marty.test:18443/org/another"),
+        ("authorization_servers", ["https://another.test/org/test-org"]),
+        ("credential_endpoint", "http://issuance:8080/v1/issuance/credential"),
+    ],
+)
+def test_oid4vci_discovery_rejects_routes_outside_the_candidate(field, value):
+    gateway = "https://marty.test:18443"
+    issuer = f"{gateway}/org/test-org"
+    metadata = {
+        "credential_issuer": issuer,
+        "authorization_servers": [issuer],
+        "credential_endpoint": f"{gateway}/v1/issuance/credential",
+        "credential_configurations_supported": {
+            "PID": {"format": "dc+sd-jwt", "vct": "urn:eudi:pid:1"},
+        },
+    }
+    metadata[field] = value
+    with pytest.raises(RuntimeError, match=f"unexpected {field}"):
+        fixtures.oid4vci_configuration_id(
+            metadata,
+            gateway_url=gateway,
+            organization_id="test-org",
+            expected_format="dc+sd-jwt",
+            expected_vct="urn:eudi:pid:1",
+        )
+
+
 def test_oid4vci_bootstrap_creates_only_issuer_resources() -> None:
     calls: list[tuple[str, str, dict | None]] = []
     responses = iter(
@@ -119,6 +149,9 @@ def test_oid4vci_bootstrap_creates_only_issuer_resources() -> None:
             {"id": "template-1", "credential_type": "PID"},
             {"id": "template-1"},
             {
+                "credential_issuer": f"https://marty.test/org/{fixtures.DEFAULT_ORGANIZATION}",
+                "authorization_servers": [f"https://marty.test/org/{fixtures.DEFAULT_ORGANIZATION}"],
+                "credential_endpoint": "https://marty.test/v1/issuance/credential",
                 "credential_configurations_supported": {
                     "PID": {
                         "format": "jwt_vc_json",
