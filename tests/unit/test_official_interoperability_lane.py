@@ -19,13 +19,27 @@ SPEC.loader.exec_module(lane)
 eudi_material = importlib.import_module("eudi_test_material")
 
 
-@pytest.mark.parametrize("edge_matches", [True, False])
-def test_released_lane_gateway_matches_pinned_image(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, edge_matches: bool,
+@pytest.mark.parametrize(
+    ("fault", "message"),
+    [
+        (None, None),
+        ("wrong-image", "oidf-tls-proxy image"),
+        ("non-internal", "bridge is missing or not internal"),
+        ("missing-network", "bridge is missing or not internal"),
+        ("no-edge", "must expose only the TLS edge"),
+        ("direct-gateway", "must expose only the TLS edge"),
+        ("unrelated-app-service", "must expose only the TLS edge"),
+        ("list-failed", "must expose only the TLS edge"),
+    ],
+)
+def test_released_lane_gateway_matches_pinned_image_and_isolated_bridge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str | None, message: str | None,
 ) -> None:
     reference = "ghcr.io/elevenid/marty-ui/services@sha256:" + "a" * 64
     image_id = "sha256:" + "b" * 64
-    gateway, edge = "1" * 64, "2" * 64
+    gateway, edge, other = "1" * 64, "2" * 64, "3" * 64
+    project = "marty-conformance-official-test"
+    bridge = f"{project}_oidf-runner"
     args = SimpleNamespace(run_id="official-test", output_dir=tmp_path)
     environment = {"MARTY_SERVICES_IMAGE": reference}
     monkeypatch.setattr(lane, "wait_for_public_stack", lambda _environment: None)
@@ -34,25 +48,36 @@ def test_released_lane_gateway_matches_pinned_image(
         if command[:3] == ["docker", "image", "inspect"]:
             assert command[-1] == reference
             return SimpleNamespace(returncode=0, stdout=image_id)
+        if command[:3] == ["docker", "network", "inspect"]:
+            assert command[3:] == ["--format", "{{.Internal}}", bridge]
+            return SimpleNamespace(returncode=int(fault == "missing-network"),
+                                   stdout="false" if fault == "non-internal" else "true")
         if command[1] == "ps":
-            assert "label=com.docker.compose.project=marty-conformance-official-test" in command
+            assert f"label=com.docker.compose.project={project}" in command
+            if command[-1] == f"network={bridge}":
+                members = {"no-edge": "", "direct-gateway": f"{edge}\n{gateway}",
+                           "unrelated-app-service": f"{edge}\n{other}"}
+                return SimpleNamespace(returncode=int(fault == "list-failed"),
+                                       stdout=members.get(fault, edge))
             container = gateway if command[-1].endswith("=gateway") else edge
             return SimpleNamespace(returncode=0, stdout=container)
         assert command[:3] == ["docker", "container", "inspect"]
-        matches = command[-1] == gateway or edge_matches
+        matches = command[-1] == gateway or fault != "wrong-image"
         actual = image_id if matches else "sha256:" + "c" * 64
         return SimpleNamespace(returncode=0, stdout=f"{reference} {actual} true")
 
     monkeypatch.setattr(lane.subprocess, "run", docker)
     receipt = tmp_path / "raw" / "gateway-runtime.json"
-    if edge_matches:
+    receipt.parent.mkdir()
+    receipt.write_text("stale receipt", encoding="utf-8")
+    if message is None:
         lane.wait_for_lane_gateway(args, environment)
         assert json.loads(receipt.read_text(encoding="utf-8")) == {
             "image_reference": reference,
             "image_id": image_id,
         }
     else:
-        with pytest.raises(RuntimeError, match="oidf-tls-proxy image"):
+        with pytest.raises(RuntimeError, match=message):
             lane.wait_for_lane_gateway(args, environment)
         assert not receipt.exists()
 

@@ -1160,6 +1160,7 @@ def wait_for_lane_gateway(args: argparse.Namespace, environment: dict[str, str])
     image_id = result.stdout.strip()
     if result.returncode or not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id):
         raise RuntimeError("manifest-pinned gateway image cannot be resolved locally")
+    containers: dict[str, str] = {}
     for service in ("gateway", "oidf-tls-proxy"):
         selected = subprocess.run(
             ["docker", "ps", "--quiet", "--no-trunc", "--filter",
@@ -1177,6 +1178,25 @@ def wait_for_lane_gateway(args: argparse.Namespace, environment: dict[str, str])
         )
         if inspected.returncode or inspected.stdout.strip() != f"{reference} {image_id} true":
             raise RuntimeError(f"running {service} image does not match the official stack manifest")
+        containers[service] = container
+
+    # Check the running topology as well as the rendered Compose model.
+    # Official runner and wallet containers belong to separate projects.
+    bridge = f"{project}_oidf-runner"
+    network = subprocess.run(
+        ["docker", "network", "inspect", "--format", "{{.Internal}}", bridge],
+        env=environment, text=True, capture_output=True, check=False, timeout=30,
+    )
+    if network.returncode or network.stdout.strip() != "true":
+        raise RuntimeError("official runner bridge is missing or not internal")
+    members = subprocess.run(
+        ["docker", "ps", "--quiet", "--no-trunc", "--filter",
+         f"label=com.docker.compose.project={project}", "--filter", f"network={bridge}"],
+        env=environment, text=True, capture_output=True, check=False, timeout=30,
+    )
+    if members.returncode or members.stdout.split() != [containers["oidf-tls-proxy"]]:
+        raise RuntimeError("official runner bridge must expose only the TLS edge from the application project")
+
     receipt.parent.mkdir(parents=True, exist_ok=True)
     receipt.write_text(
         json.dumps({"image_reference": reference, "image_id": image_id}) + "\n",
