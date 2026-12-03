@@ -1973,13 +1973,28 @@ def test_candidate_attestation_binds_exact_successful_producer_run(
 ) -> None:
     pin, pin_path, archive_path, attestations = write_candidate_attestation_subjects(tmp_path, repository=signer)
     calls: list[list[str]] = []
+    bundles: list[Path] = []
     run_record = valid_candidate_run_record(pin)
     run_record["repository"] = {"id": artifact.CANDIDATE_REPOSITORY_ID, "full_name": current}
 
-    def run(command: list[str], **_kwargs: object) -> str:
+    def run(command: list[str], *, cwd: Path | None = None, **_kwargs: object) -> str:
         calls.append(command)
+        if command[1:3] == ["attestation", "download"]:
+            assert cwd is not None
+            assert command[4:] == ["--repo", current]
+            digest = hashlib.sha256(Path(command[3]).read_bytes()).hexdigest()
+            separator = "-" if os.name == "nt" else ":"
+            bundle = cwd / f"sha256{separator}{digest}.jsonl"
+            bundle.write_text("test bundle", encoding="utf-8")
+            bundles.append(bundle)
+            return ""
         if command[1:3] == ["attestation", "verify"]:
             label = "pin" if Path(command[3]) == pin_path else "archive"
+            if signer != current:
+                bundle = Path(command[command.index("--bundle") + 1])
+                assert bundle == bundles[-1] and bundle.is_file()
+            else:
+                assert "--bundle" not in command
             return json.dumps(attestations[label])
         return json.dumps(run_record)
 
@@ -1994,16 +2009,7 @@ def test_candidate_attestation_binds_exact_successful_producer_run(
         "pin": attestations["pin"][0],
         "archive": attestations["archive"][0],
     }
-    assert calls[0][:3] == ["gh", "attestation", "verify"]
-    assert calls[0][calls[0].index("--signer-workflow") :][:2] == [
-        "--signer-workflow",
-        f"github.com/{signer}/{artifact.CANDIDATE_BUILD_WORKFLOW}",
-    ]
-    assert calls[0][calls[0].index("--repo") + 1] == signer
-    assert ["--signer-digest", pin["commit"]] == calls[0][calls[0].index("--signer-digest") :][:2]
-    assert "--deny-self-hosted-runners" in calls[0]
-    assert calls[1][:3] == ["gh", "attestation", "verify"]
-    assert calls[2] == [
+    assert calls[0] == [
         "gh",
         "api",
         (
@@ -2011,6 +2017,15 @@ def test_candidate_attestation_binds_exact_successful_producer_run(
             f"/attempts/{pin['run']['attempt']}"  # type: ignore[index]
         ),
     ]
+    verifications = [command for command in calls if command[1:3] == ["attestation", "verify"]]
+    assert len(verifications) == 2
+    assert len(bundles) == (0 if signer == current else 2)
+    assert all(not bundle.exists() for bundle in bundles)
+    for command in verifications:
+        assert command[command.index("--signer-workflow") + 1] == f"github.com/{signer}/{artifact.CANDIDATE_BUILD_WORKFLOW}"
+        assert command[command.index("--repo") + 1] == signer
+        assert command[command.index("--signer-digest") + 1] == pin["commit"]
+        assert "--deny-self-hosted-runners" in command
 
 
 def test_candidate_attestation_rejects_semantically_equal_pin_snapshot_replacement(
@@ -2055,7 +2070,10 @@ def test_candidate_attestation_rejects_missing_verification(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     pin, pin_path, archive_path, _attestations = write_candidate_attestation_subjects(tmp_path)
-    monkeypatch.setattr(artifact, "_run", lambda *_args, **_kwargs: "[]")
+    def run(command: list[str], **_kwargs: object) -> str:
+        return json.dumps(valid_candidate_run_record(pin)) if command[1] == "api" else "[]"
+
+    monkeypatch.setattr(artifact, "_run", run)
 
     with pytest.raises(ValueError, match="returned no result"):
         artifact.verify_candidate_attestations(

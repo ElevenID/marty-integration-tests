@@ -1029,6 +1029,54 @@ def verify_candidate_attestations(
         "staged candidate archive digest changed before attestation",
     )
 
+    run_record = json.loads(
+        _run(
+            [
+                "gh",
+                "api",
+                f"repositories/{CANDIDATE_REPOSITORY_ID}/actions/runs/{run['id']}/attempts/{run['attempt']}",
+            ],
+            label="verify candidate producer run",
+        )
+    )
+    _require(isinstance(run_record, dict), "candidate producer run response changed")
+    repository_record = run_record.get("repository") or {}
+    current_repository = repository_record.get("full_name")
+    _require(
+        run_record.get("id") == int(run["id"])
+        and run_record.get("workflow_id") == CANDIDATE_BUILD_WORKFLOW_ID
+        and repository_record.get("id") == CANDIDATE_REPOSITORY_ID
+        and (run_record.get("head_repository") or {}).get("id") == CANDIDATE_REPOSITORY_ID
+        and (
+            current_repository == repository
+            or (repository == RUST_REPOSITORY and current_repository == APPLICATION_REPOSITORY)
+        ),
+        "candidate producer repository or workflow identity changed",
+    )
+    status = run_record.get("status")
+    conclusion = run_record.get("conclusion")
+    _require(
+        (status, conclusion) == ("completed", "success"),
+        "candidate producer run has not completed successfully",
+    )
+    _require(
+        {
+            "head_sha": run_record.get("head_sha"),
+            "head_branch": run_record.get("head_branch"),
+            "event": run_record.get("event"),
+            "run_attempt": run_record.get("run_attempt"),
+            "path": run_record.get("path"),
+        }
+        == {
+            "head_sha": pin["commit"],
+            "head_branch": "main",
+            "event": "workflow_dispatch",
+            "run_attempt": run["attempt"],
+            "path": CANDIDATE_BUILD_WORKFLOW,
+        },
+        "candidate producer run identity or conclusion changed",
+    )
+
     def verify_subject(
         path: Path,
         label: str,
@@ -1036,30 +1084,42 @@ def verify_candidate_attestations(
         subject_name: str,
         subject_digest: str,
     ) -> dict[str, Any]:
-        verification = json.loads(
-            _run(
-                [
-                    "gh",
-                    "attestation",
-                    "verify",
-                    str(path),
-                    "--repo",
-                    repository,
-                    "--signer-workflow",
-                    f"github.com/{repository}/{CANDIDATE_BUILD_WORKFLOW}",
-                    "--signer-digest",
-                    pin["commit"],
-                    "--source-digest",
-                    pin["commit"],
-                    "--source-ref",
-                    pin["source_ref"],
-                    "--deny-self-hosted-runners",
-                    "--format",
-                    "json",
-                ],
-                label=f"verify candidate {label} attestation",
-            )
-        )
+        command = [
+            "gh",
+            "attestation",
+            "verify",
+            str(path),
+            "--repo",
+            repository,
+            "--signer-workflow",
+            f"github.com/{repository}/{CANDIDATE_BUILD_WORKFLOW}",
+            "--signer-digest",
+            pin["commit"],
+            "--source-digest",
+            pin["commit"],
+            "--source-ref",
+            pin["source_ref"],
+            "--deny-self-hosted-runners",
+            "--format",
+            "json",
+        ]
+        if current_repository == repository:
+            raw = _run(command, label=f"verify candidate {label} attestation")
+        else:
+            # GitHub stores attestations under the current repository name.
+            # A local bundle still verifies against the original signer name.
+            with tempfile.TemporaryDirectory(prefix="candidate-attestation-") as scratch:
+                proof_directory = Path(scratch)
+                _run(
+                    ["gh", "attestation", "download", str(path.absolute()), "--repo", current_repository],
+                    label=f"download candidate {label} attestation",
+                    cwd=proof_directory,
+                )
+                separator = "-" if os.name == "nt" else ":"
+                bundle = proof_directory / (subject_digest.replace(":", separator, 1) + ".jsonl")
+                _preflight_regular_file(bundle, label="candidate attestation bundle", maximum_bytes=4 * 1024 * 1024)
+                raw = _run([*command, "--bundle", str(bundle)], label=f"verify candidate {label} attestation")
+        verification = json.loads(raw)
         _require(
             isinstance(verification, list) and verification,
             f"candidate {label} attestation verification returned no result",
@@ -1143,52 +1203,6 @@ def verify_candidate_attestations(
         ),
     }
 
-    run_record = json.loads(
-        _run(
-            [
-                "gh",
-                "api",
-                f"repositories/{CANDIDATE_REPOSITORY_ID}/actions/runs/{run['id']}/attempts/{run['attempt']}",
-            ],
-            label="verify candidate producer run",
-        )
-    )
-    _require(isinstance(run_record, dict), "candidate producer run response changed")
-    repository_record = run_record.get("repository") or {}
-    _require(
-        run_record.get("id") == int(run["id"])
-        and run_record.get("workflow_id") == CANDIDATE_BUILD_WORKFLOW_ID
-        and repository_record.get("id") == CANDIDATE_REPOSITORY_ID
-        and (run_record.get("head_repository") or {}).get("id") == CANDIDATE_REPOSITORY_ID
-        and (
-            repository_record.get("full_name") == repository
-            or (repository == RUST_REPOSITORY and repository_record.get("full_name") == APPLICATION_REPOSITORY)
-        ),
-        "candidate producer repository or workflow identity changed",
-    )
-    status = run_record.get("status")
-    conclusion = run_record.get("conclusion")
-    _require(
-        (status, conclusion) == ("completed", "success"),
-        "candidate producer run has not completed successfully",
-    )
-    _require(
-        {
-            "head_sha": run_record.get("head_sha"),
-            "head_branch": run_record.get("head_branch"),
-            "event": run_record.get("event"),
-            "run_attempt": run_record.get("run_attempt"),
-            "path": run_record.get("path"),
-        }
-        == {
-            "head_sha": pin["commit"],
-            "head_branch": "main",
-            "event": "workflow_dispatch",
-            "run_attempt": run["attempt"],
-            "path": CANDIDATE_BUILD_WORKFLOW,
-        },
-        "candidate producer run identity or conclusion changed",
-    )
     return accepted
 
 
@@ -2411,7 +2425,8 @@ def resolver_server(state: ResolverState) -> Iterator[int]:
         thread.join(timeout=5)
 
 
-def _run(command: list[str], *, label: str, timeout: int = 120, input_text: str | None = None) -> str:
+def _run(command: list[str], *, label: str, timeout: int = 120, input_text: str | None = None,
+         cwd: Path | None = None) -> str:
     try:
         completed = subprocess.run(
             command,
@@ -2419,6 +2434,7 @@ def _run(command: list[str], *, label: str, timeout: int = 120, input_text: str 
             input=input_text,
             text=True,
             timeout=timeout,
+            cwd=cwd,
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
