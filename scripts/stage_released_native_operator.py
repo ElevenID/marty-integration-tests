@@ -14,7 +14,8 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
-from official_stack_release import load_pin, resolve_pin
+from official_stack_release import REPOSITORY, load_pin, resolve_pin
+from resolve_application_repository import APPLICATION_NAMES, resolve_application_repository
 
 OPERATOR = "marty-deploy-linux-amd64"
 INVENTORY = "installer-inventory.json"
@@ -62,9 +63,13 @@ def stage(
     if (verifier_path.is_symlink()
             or verifier_path.read_bytes().replace(b"\r\n", b"\n") != expected_verifier.replace(b"\r\n", b"\n")):
         raise ValueError("released operator verifier differs from the pinned source")
+    producer = pin["repository"]
+    repository = resolve_application_repository()
+    if producer not in APPLICATION_NAMES or (producer != REPOSITORY and producer != repository):
+        raise ValueError("released operator signer differs from the retained application route")
     verifier = runpy.run_path(str(verifier_path))["verify_subject"]
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
-    command = [str(gh), "release", "download", pin["release_tag"], "--repo", pin["repository"],
+    command = [str(gh), "release", "download", pin["release_tag"], "--repo", repository,
                "--dir", str(output)]
     for name in (INVENTORY, OPERATOR):
         for suffix in ("", ".provenance.jsonl", ".sigstore.json"):
@@ -81,7 +86,7 @@ def stage(
     inventory = json.loads(inventory_path.read_text(encoding="utf-8"))
     if (
         inventory.get("schema") != "elevenid.installer-inventory/v1"
-        or inventory.get("repository") != pin["repository"]
+        or inventory.get("repository") != producer
         or inventory.get("platform") != "linux/amd64"
         or inventory.get("source_sha") != pin["marty_commit"]
         or inventory.get("release_tag") != pin["release_tag"]
@@ -95,6 +100,9 @@ def stage(
         "gh": gh, "cosign": cosign, "workflow": WORKFLOW, "source_sha": pin["marty_commit"],
         "run_id": inventory["build_run_id"], "run_attempt": inventory["build_run_attempt"],
     }
+    # Historical source checkouts provide a verifier with the original implicit signer.
+    if producer != REPOSITORY:
+        identity["producer_repository"] = producer
     verifier(inventory_path, output / (INVENTORY + ".provenance.jsonl"),
              signature_bundle=output / (INVENTORY + ".sigstore.json"), **identity)
     entries = inventory.get("artifacts")

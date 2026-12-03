@@ -34,6 +34,7 @@ def context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     state: dict[str, Any] = {
         "pin": pin, "checkout": checkout, "output": tmp_path / "staged",
         "inventory": inventory, "events": [], "checkout_head": pin["marty_commit"],
+        "route": "ElevenID/marty-ui",
     }
 
     def run(command: list[str], **_kwargs: Any) -> SimpleNamespace:
@@ -42,6 +43,7 @@ def context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
                                    else verifier_source)
         assert command[:3] == [str(tmp_path / "gh"), "release", "download"]
         assert command[3] == pin["release_tag"]
+        assert command[4:6] == ["--repo", state["route"]]
         state["events"].append("download")
         output = state["output"]
         (output / staging.INVENTORY).write_text(json.dumps(inventory), encoding="utf-8")
@@ -59,6 +61,10 @@ def context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         assert kwargs["workflow"] == ".github/workflows/cd.yml"
         assert kwargs["run_id"] == 42418639332
         assert kwargs["run_attempt"] == 1
+        if pin["repository"] == "ElevenID/marty-ui":
+            assert "producer_repository" not in kwargs
+        else:
+            assert kwargs["producer_repository"] == pin["repository"]
         assert kwargs["signature_bundle"] == subject.with_name(subject.name + ".sigstore.json")
         state["events"].append("verify:" + subject.name)
         if state.get("rejected_subject") == subject.name:
@@ -74,6 +80,7 @@ def context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         return state.get("probe_identity", pin["marty_commit"] + ":" + pin["release_tag"])
 
     monkeypatch.setattr(staging.subprocess, "run", run)
+    monkeypatch.setattr(staging, "resolve_application_repository", lambda: state["route"])
     monkeypatch.setattr(staging.runpy, "run_path", lambda _path: {"verify_subject": verify})
     state["invoke"] = lambda: staging.stage(pin, checkout, state["output"],
                                              gh=tmp_path / "gh", cosign=tmp_path / "cosign", probe=probe)
@@ -88,6 +95,22 @@ def test_inventory_and_native_both_authenticate_before_execution(context: dict[s
         "MARTY_DEPLOY_BIN_SHA256": context["inventory"]["artifacts"][0]["sha256"],
         "MARTY_DEPLOY_SOURCE_SHA": "c" * 40, "MARTY_DEPLOY_RELEASE_TAG": "v1.1.274",
     }
+
+
+@pytest.mark.parametrize("producer", ["ElevenID/marty-ui", "ElevenID/application"])
+def test_renamed_route_retains_the_selected_inventory_signer(context: dict[str, Any], producer: str) -> None:
+    context["route"] = "ElevenID/application"
+    context["pin"]["repository"] = context["inventory"]["repository"] = producer
+    context["invoke"]()
+    assert context["events"] == ["download", "verify:" + staging.INVENTORY, "verify:" + staging.OPERATOR, "execute"]
+
+
+def test_future_signer_cannot_use_the_historical_download_route(context: dict[str, Any]) -> None:
+    context["pin"]["repository"] = context["inventory"]["repository"] = "ElevenID/application"
+    with pytest.raises(ValueError, match="signer differs"):
+        context["invoke"]()
+    assert not context["output"].exists()
+    assert context["events"] == []
 
 
 @pytest.mark.parametrize("subject", [staging.INVENTORY, staging.OPERATOR])
