@@ -640,3 +640,32 @@ async def test_registered_start_reuses_fixture_and_preserves_wallet_request(sepa
     assert start.kwargs["json"] == repeat.kwargs["json"]
     assert start.kwargs["headers"]["X-Organization-ID"] == "org-1"
     assert start.kwargs["headers"]["Idempotency-Key"] != repeat.kwargs["headers"]["Idempotency-Key"]
+
+
+@pytest.mark.asyncio
+async def test_published_control_uses_the_existing_gateway_start(monkeypatch) -> None:
+    from scripts.official_verification_api import PUBLISHED_CONTROL_ENV
+
+    monkeypatch.setenv(PUBLISHED_CONTROL_ENV, "1")
+    client = GatewayClient("https://gateway.example")
+    start = AsyncMock(return_value={"id": "verification-control"})
+    client.start_verification_flow = start
+    try:
+        result = await client.start_registered_verification_flow(
+            organization_id="org-1",
+            presentation_policy_id="policy-1",
+            issuer_did="did:web:gateway.example",
+            expiry_minutes=1,
+        )
+    finally:
+        await client.close()
+    assert result == {"id": "verification-control"}
+    start.assert_awaited_once_with(
+        organization_id="org-1",
+        presentation_policy_id="policy-1",
+        issuer_did="did:web:gateway.example",
+        trust_profile_id=None,
+        expiry_minutes=1,
+        oid4vp_profile="standard",
+        request_uri_method="get",
+    )
