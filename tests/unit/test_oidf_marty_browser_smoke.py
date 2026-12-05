@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,6 +34,37 @@ def test_browser_resolver_rejects_argument_injection() -> None:
             "https://marty-oidf.test:18443",
             "127.0.0.1,MAP outside.test 127.0.0.1",
         )
+
+
+@pytest.mark.parametrize("selected_path", [None, "/console/org/operate/verify", "/console/org"])
+def test_open_org_console_waits_for_the_verification_destination(selected_path: str | None) -> None:
+    base_url = "https://marty-oidf.test:18443"
+    verification_url = f"{base_url}/console/org/operate/verify"
+    page = Mock()
+    select = Mock()
+    ready = Mock()
+    page.get_by_role.side_effect = lambda role, **_kwargs: select if role == "button" else ready
+
+    def navigate(url: str, **_kwargs: object) -> None:
+        page.url = url if not selected_path or page.goto.call_count > 1 else f"{base_url}/console/org/setup"
+
+    def wait_for_destination(destination: re.Pattern[str], **_kwargs: object) -> None:
+        assert destination.fullmatch(page.url)
+        assert not destination.fullmatch("https://foreign.test/console/org/operate/verify")
+
+    page.goto.side_effect = navigate
+    select.click.side_effect = lambda: setattr(page, "url", f"{base_url}{selected_path}")
+    page.wait_for_url.side_effect = wait_for_destination
+
+    browser_smoke.open_org_console(page, base_url)
+
+    select.or_.assert_called_once_with(ready)
+    select.or_.return_value.first.wait_for.assert_called_once_with(state="visible", timeout=30_000)
+    ready.wait_for.assert_called_once_with(state="visible", timeout=30_000)
+    assert page.url == verification_url
+    assert select.click.call_count == int(selected_path is not None)
+    assert page.wait_for_url.call_count == int(selected_path is not None)
+    assert page.goto.call_count == (2 if selected_path == "/console/org" else 1)
 
 
 def test_public_selector_guard_accepts_did_first_payload() -> None:

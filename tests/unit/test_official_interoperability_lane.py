@@ -1979,3 +1979,27 @@ def test_published_control_api_requires_exact_signed_stack_identity() -> None:
         {"published_release": False},
     ):
         assert not uses_published_verification_control(metadata | replacement)
+
+
+@pytest.mark.parametrize("exit_code", [0, 7])
+def test_official_suite_reports_timing_without_command_details(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], exit_code: int,
+) -> None:
+    clock = iter([100, 250])
+    monkeypatch.setattr(lane.time, "monotonic_ns", lambda: next(clock))
+    command = ["python", "suite.py", "private-argument"]
+    environment = {"EXAMPLE": "private-environment"}
+
+    def run(actual_command: list[str], actual_environment: dict[str, str]) -> int:
+        assert actual_command == command
+        assert actual_environment == environment
+        return exit_code
+
+    monkeypatch.setattr(lane, "run", run)
+    assert lane.run_official_suite(command, environment, lane="eudi") == exit_code
+    prefix, payload = capsys.readouterr().out.split(" ", 1)
+    assert prefix == "MARTY_OFFICIAL_SUITE_TIMING"
+    timing = json.loads(payload)
+    assert timing.pop("started_at").endswith("+00:00")
+    assert timing.pop("completed_at").endswith("+00:00")
+    assert timing == {"lane": "eudi", "elapsed_ns": 150, "exit_code": exit_code}
