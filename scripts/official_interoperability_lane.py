@@ -31,6 +31,7 @@ if str(SCRIPTS) not in sys.path:
 
 from eudi_runtime_diagnostic_contract import (  # noqa: E402
     EUDI_RUNTIME_DIAGNOSTIC_CATEGORIES,
+    TOKEN_EXCHANGE_DIAGNOSTIC_CATEGORIES,
     EUDI_RUNTIME_DIAGNOSTIC_SCHEMA,
     MDOC_DEVICE_AUTH_ERROR_KINDS,
 )
@@ -43,6 +44,10 @@ from haip_test_certificates import (  # noqa: E402
     load_verifier_environment,
 )
 from official_process_environment import subprocess_environment  # noqa: E402
+from official_verification_api import (  # noqa: E402
+    PUBLISHED_CONTROL_ENV,
+    uses_published_verification_control,
+)
 from official_suite_checkout import verify_checkout  # noqa: E402
 from official_suite_compose import RUN_ID, project_names  # noqa: E402
 from oidf_mdoc_binding_audit import audit as audit_oidf_mdoc_binding  # noqa: E402
@@ -114,7 +119,7 @@ OID4VP_BROWSER_RUNTIME_DIAGNOSTIC_CLASSES = {
     "invalid-signing-identity": re.compile(r"(?i)OID4VP issuer DID returned an invalid signing identity"),
     "request-signing-failed": re.compile(r"(?i)(?:Issuer DID request signing failed|Failed to sign Request Object)"),
     "issuer-resolver-unavailable": re.compile(r"(?i)(?:OID4VP )?issuer DID resolver is unavailable"),
-    "public-flow-http-500": re.compile(r"(?i)(?:POST\s+)?/v1/flows/verify.{0,120}\b500\b"),
+    "public-flow-http-500": re.compile(r"(?i)(?:POST\s+)?/v1/flows/(?:verify|verification-registrations/[a-z0-9_-]+/start).{0,120}\b500\b"),
     "flow-runtime-exception": re.compile(r"(?i)(?:Exception in ASGI application|Traceback \(most recent call last\))"),
 }
 
@@ -302,6 +307,7 @@ MDOC_RUNTIME_DIAGNOSTIC_CLASSES = {
     "presentation-invalid": re.compile(r"(?i)(?:invalid_presentation|invalid presentation)"),
     "dcql-contract": re.compile(r"(?i)(?:\bdcql\b|mso_mdoc.{0,80}\bclaims\b)"),
 }
+TOKEN_EXCHANGE_DIAGNOSTIC = re.compile(r"(?:^|\s)eudi_token_exchange=([a-z0-9-]+)(?=\s|$)")
 MDOC_DEVICE_AUTH_ERROR_KIND = re.compile(r"\bdevice_auth_error_kind=([a-z0-9-]+)\b")
 
 if not set(EUDI_RUNTIME_DIAGNOSTIC_CLASSES).issubset(
@@ -922,6 +928,9 @@ def classify_eudi_runtime_diagnostics(text: str) -> list[str]:
         f"marty-mdoc-error-kind-{kind}"
         for kind in sorted(observed_mdoc_error_kinds)
     )
+    categories.extend(sorted(
+        set(TOKEN_EXCHANGE_DIAGNOSTIC.findall(text)) & TOKEN_EXCHANGE_DIAGNOSTIC_CATEGORIES
+    ))
     return categories or ["unclassified-runtime-failure"]
 
 
@@ -1533,6 +1542,9 @@ def base_environment(args: argparse.Namespace) -> tuple[dict[str, str], dict[str
     environment.setdefault("MARTY_CONFORMANCE_REVIEWER_EMAIL", "conformance.reviewer@elevenid.dev")
     environment["OIDF_MARTY_OPERATOR_EMAIL"] = environment["MARTY_CONFORMANCE_ADMIN_EMAIL"]
     environment["OIDF_MARTY_OPERATOR_PASSWORD"] = environment["MARTY_CONFORMANCE_ADMIN_PASSWORD"]
+    environment.pop(PUBLISHED_CONTROL_ENV, None)
+    if uses_published_verification_control(metadata):
+        environment[PUBLISHED_CONTROL_ENV] = "1"
     return environment, metadata
 
 
@@ -1624,6 +1636,13 @@ def run_oidf(args: argparse.Namespace, environment: dict[str, str]) -> int:
                 "OIDF_VERIFIER_REQUEST_METHOD": ("url_query" if url_query else "request_uri_signed"),
             }
         )
+        if environment.get(PUBLISHED_CONTROL_ENV) != "1":
+            registration_result = run(
+                [sys.executable, environment["OIDF_VERIFIER_COMMAND"], "--provision-registrations"],
+                environment,
+            )
+            if registration_result:
+                return registration_result
         environment["OIDF_MARTY_FLOW_AUDIT_DIR"] = str(
             args.output_dir / "private" / "oidf-flow-audit"
         )

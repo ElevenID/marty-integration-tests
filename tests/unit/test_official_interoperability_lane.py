@@ -1642,6 +1642,20 @@ def test_eudi_runtime_diagnostics_reject_unknown_mdoc_error_kind() -> None:
     assert "marty-mdoc-error-kind-private-arbitrary-value" not in classes
 
 
+def test_eudi_token_exchange_diagnostics_keep_only_allowlisted_pairs() -> None:
+    classes = lane.classify_eudi_runtime_diagnostics(
+        "wallet | eudi_token_exchange=token-exchange-issuance-path-invalid-grant private_endpoint=private\n"
+        "wallet | eudi_token_exchange=token-exchange-federation-path-http-404\n"
+        "wallet | eudi_token_exchange=token-exchange-issuance-path-invalid-grant\n"
+        "wallet | eudi_token_exchange=token-exchange-custom-path-secret-identifier\n"
+        "wallet | eudi_token_exchange=token-exchange-other-path-http-404/secret"
+    )
+    assert classes == [
+        "token-exchange-federation-path-http-404",
+        "token-exchange-issuance-path-invalid-grant",
+    ]
+
+
 def test_eudi_runtime_diagnostic_never_prints_private_log_text(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -1949,3 +1963,19 @@ def test_w3c_lane_diagnoses_fixture_bootstrap_failure(
 
     assert diagnostics == ["w3c-bootstrap-1"]
     assert commands[-1][-1] == "down"
+
+
+def test_published_control_api_requires_exact_signed_stack_identity() -> None:
+    from scripts.official_verification_api import uses_published_verification_control
+
+    metadata = json.loads((lane.ROOT / "conformance" / "stack-under-test.json").read_text())
+    assert uses_published_verification_control(metadata)
+    for replacement in (
+        {"repository": "ElevenID/fork"},
+        {"release_tag": "v1.1.275"},
+        {"marty_commit": "0" * 40},
+        {"manifest_sha256": "sha256:" + "0" * 64},
+        {"qualification_context": "PRE_PUBLICATION_CANDIDATE"},
+        {"published_release": False},
+    ):
+        assert not uses_published_verification_control(metadata | replacement)

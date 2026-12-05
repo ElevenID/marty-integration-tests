@@ -160,10 +160,10 @@ async def exercise_customer_journey(
         credentials = await wallet.list_credentials()
         assert len(credentials) == 1
         assert credentials[0].get("credential")
-        flow = await runtime.start_verification_flow(
+        flow = await runtime.start_registered_verification_flow(
             presentation_policy_id=str(policy["id"]),
             trust_profile_id=str(trust_profile["id"]),
-            organization_id=organization_id, issuer_did=verifier_did,
+            organization_id=organization_id, issuer_did=verifier_did, registrar=gateway,
         )
         assert flow.get("instance_id")
         assert flow.get("request_uri")
@@ -187,10 +187,10 @@ async def exercise_customer_journey(
         status = await runtime.get_revocation_status(
             str(issuance["id"]), organization_id=organization_id)
         assert status.get("revoked") is True or str(status.get("status", "")).lower() == "revoked"
-        revoked_flow = await runtime.start_verification_flow(
+        revoked_flow = await runtime.start_registered_verification_flow(
             presentation_policy_id=str(policy["id"]),
             trust_profile_id=str(trust_profile["id"]),
-            organization_id=organization_id, issuer_did=verifier_did,
+            organization_id=organization_id, issuer_did=verifier_did, registrar=gateway,
         )
         await wallet.present_credential(
             presentation_request_url=revoked_flow["request_uri"],

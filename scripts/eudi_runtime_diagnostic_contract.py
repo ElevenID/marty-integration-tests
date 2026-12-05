@@ -35,6 +35,17 @@ MDOC_DEVICE_AUTH_ERROR_KINDS = frozenset(
     }
 )
 
+TOKEN_EXCHANGE_DIAGNOSTIC_CATEGORIES = frozenset(
+    f"token-exchange-{route}-{outcome}"
+    for route in ("issuance-path", "federation-path", "other-path")
+    for outcome in (
+        "invalid-grant", "invalid-dpop-proof", "invalid-client", "invalid-request",
+        "unsupported-grant-type", "http-401", "http-404", "http-410", "http-429",
+        "http-client-error", "http-server-error", "unclassified",
+    )
+)
+
+
 EUDI_RUNTIME_DIAGNOSTIC_CATEGORIES = frozenset(
     {
         "tls-trust",
@@ -101,4 +112,5 @@ EUDI_RUNTIME_DIAGNOSTIC_CATEGORIES = frozenset(
         "unclassified-runtime-failure",
     }
     | {f"marty-mdoc-error-kind-{kind}" for kind in MDOC_DEVICE_AUTH_ERROR_KINDS}
+    | TOKEN_EXCHANGE_DIAGNOSTIC_CATEGORIES
 )
