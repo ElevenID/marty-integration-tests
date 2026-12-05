@@ -14,9 +14,9 @@ permissions:
 
 jobs:
   workflow-quality:
-    uses: ElevenID/.github/.github/workflows/quality-workflows.yml@6f66bc63d15349a16d2168414fc6deac943af3ef
+    uses: ElevenID/.github/.github/workflows/quality-workflows.yml@21babe324306b4ce62e8794f76f32572a00e18b5
     with:
-      policy-ref: 6f66bc63d15349a16d2168414fc6deac943af3ef
+      policy-ref: 21babe324306b4ce62e8794f76f32572a00e18b5
 
   scorecard:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
