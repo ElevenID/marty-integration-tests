@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   verify-source:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     environment: release
     permissions:
       contents: write
@@ -49,7 +49,7 @@ jobs:
   released-official-gate:
     name: Qualify original released-stack official evidence
     needs: [verify-source, official-interoperability]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       actions: read
@@ -164,7 +164,7 @@ jobs:
 
   release:
     needs: [verify-source, official-interoperability, released-official-gate]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     environment: release
     permissions:
       contents: write
