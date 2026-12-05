@@ -25,6 +25,7 @@ from urllib.parse import urlencode, urlparse
 _SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
+from official_verification_api import PUBLISHED_CONTROL_ENV  # noqa: E402
 from oidf_marty_public_login import authenticated_json_request  # noqa: E402 -- import follows standalone path setup
 
 REQUEST_URI_METHOD_POST_TEST = "oid4vp-1final-verifier-request-uri-method-post"
@@ -376,11 +377,16 @@ def provision_registrations(gateway_url: str, session_id: str) -> None:
 
 def start_flow(gateway_url: str, session_id: str, body: dict[str, Any]) -> dict[str, Any]:
     """Start using the previously approved registration and normal Gateway identity."""
-    protocol = registration_protocol(body["oid4vp_profile"], body["request_transport"], body["request_uri_method"])
-    data = authenticated_json_request(
-        gateway_url, session_id, f"/v1/flows/verification-registrations/oidf-{protocol}/start",
-        method="POST", json_body={"organization_id": body["organization_id"]},
-    )
+    if os.environ.get(PUBLISHED_CONTROL_ENV) == "1":
+        data = authenticated_json_request(
+            gateway_url, session_id, "/v1/flows/verify", method="POST", json_body=body,
+        )
+    else:
+        protocol = registration_protocol(body["oid4vp_profile"], body["request_transport"], body["request_uri_method"])
+        data = authenticated_json_request(
+            gateway_url, session_id, f"/v1/flows/verification-registrations/oidf-{protocol}/start",
+            method="POST", json_body={"organization_id": body["organization_id"]},
+        )
     if not isinstance(data, dict):
         raise RuntimeError("Marty verifier flow response is not a JSON object")
     return data
@@ -472,6 +478,8 @@ def main() -> int:
     result = start_flow(gateway, session_id, flow_body(payload))
     write_private_flow_audit(payload, result)
     value = result.get("qr_code_data")
+    if os.environ.get(PUBLISHED_CONTROL_ENV) == "1":
+        value = result.get("authorization_request") or result.get("request_uri")
     if not isinstance(value, str) or not value:
         raise RuntimeError("Marty flow response has no complete wallet authorization request")
     print(json.dumps({"authorization_request": value}))

@@ -1963,3 +1963,19 @@ def test_w3c_lane_diagnoses_fixture_bootstrap_failure(
 
     assert diagnostics == ["w3c-bootstrap-1"]
     assert commands[-1][-1] == "down"
+
+
+def test_published_control_api_requires_exact_signed_stack_identity() -> None:
+    from scripts.official_verification_api import uses_published_verification_control
+
+    metadata = json.loads((lane.ROOT / "conformance" / "stack-under-test.json").read_text())
+    assert uses_published_verification_control(metadata)
+    for replacement in (
+        {"repository": "ElevenID/fork"},
+        {"release_tag": "v1.1.275"},
+        {"marty_commit": "0" * 40},
+        {"manifest_sha256": "sha256:" + "0" * 64},
+        {"qualification_context": "PRE_PUBLICATION_CANDIDATE"},
+        {"published_release": False},
+    ):
+        assert not uses_published_verification_control(metadata | replacement)

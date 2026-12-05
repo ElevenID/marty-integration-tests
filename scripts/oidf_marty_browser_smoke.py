@@ -15,16 +15,18 @@ import json
 import os
 import re
 import sys
+import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode, urlsplit
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Browser, BrowserContext, Page, Request, Response
+    from playwright.sync_api import Browser, BrowserContext, Locator, Page, Request, Response
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from official_verification_api import PUBLISHED_CONTROL_ENV  # noqa: E402
 from oidf_marty_public_login import login, public_origin, required_env  # noqa: E402
 
 from tests.integration.gateway.helpers.playwright_browser import (  # noqa: E402
@@ -68,6 +70,19 @@ def authenticated_browser_context(browser: Browser, base_url: str, session_id: s
           "secure": True, "httpOnly": True, "sameSite": "Lax"}]
     )
     return context
+
+
+def wait_for_verification_identity(page: Page, button: Locator, *, timeout_ms: int = 30_000) -> None:
+    """Wait for the released UI's asynchronous DID-first identity lookup."""
+
+    deadline = time.monotonic() + (timeout_ms / 1000)
+    while not button.is_enabled():
+        alerts = " | ".join(page.locator("[role=alert]").all_inner_texts()).strip()
+        if alerts:
+            raise AssertionError(f"verification DID did not resolve: {alerts}")
+        if time.monotonic() >= deadline:
+            raise AssertionError("verification DID identity lookup did not finish before the timeout")
+        page.wait_for_timeout(250)
 
 
 def public_path(url: str) -> str:
@@ -360,11 +375,15 @@ def exercise_verification(
     )
     if not isinstance(policy_response, dict) or not 200 <= int(policy_response.get("status") or 0) < 300:
         raise AssertionError("browser presentation-policy discovery failed")
-    presentation_policy_binding(
+    expected_policy = presentation_policy_binding(
         policy_response.get("body"),
         expected_policy_id=expected_policy_id,
         expected_organization_id=expected_organization_id,
     )
+    if os.environ.get(PUBLISHED_CONTROL_ENV) == "1":
+        return exercise_published_control_verification(
+            page, expected_policy, expected_organization_id, expected_issuer_did,
+        )
     identities = page.evaluate(
         """async (url) => {
           const response = await fetch(url, {credentials: 'include'});
@@ -420,6 +439,52 @@ def exercise_verification(
         "button", name="Show QR code",
     ).click(timeout=30_000)
     page.get_by_role("dialog", name="Session Details").get_by_text("Scan to Verify").wait_for(timeout=15_000)
+    return {
+        "organization_id": expected_organization_id,
+        "issuer_did": expected_issuer_did,
+        "status": response.status,
+    }
+
+
+def exercise_published_control_verification(
+    page: Page, expected_policy: dict[str, str], expected_organization_id: str, expected_issuer_did: str,
+) -> dict[str, object]:
+    create = page.get_by_role("button", name="New Verification")
+    create.wait_for(timeout=30_000)
+    wait_for_verification_identity(page, create)
+
+    create.click()
+    policy = page.get_by_label("Presentation Policy")
+    policy.wait_for(timeout=15_000)
+    policy.click()
+    policy_options = page.get_by_role("option").filter(has_text=expected_policy["name"])
+    if policy_options.count() != 1:
+        raise AssertionError("released stack did not expose exactly one expected presentation policy to the UI")
+    policy_options.first.click()
+    page.get_by_role("button", name="Next").click()
+    page.get_by_label("Verification Purpose").fill("Released-stack browser DID-first smoke")
+    issuer_did = page.get_by_label("Issuer DID")
+    if issuer_did.count() > 0:
+        issuer_did.click()
+        expected_dids = page.get_by_role("option").filter(has_text=expected_issuer_did)
+        if expected_dids.count() != 1:
+            raise AssertionError("released stack did not expose exactly one expected public issuer DID choice")
+        expected_dids.first.click()
+
+    with page.expect_response(
+        lambda response: response.request.method == "POST" and public_path(response.url) == "/v1/flows/verify",
+        timeout=30_000,
+    ) as verification_info:
+        page.get_by_role("button", name="Start Session").click()
+    response = verification_info.value
+    require_success(response, operation="browser verification start")
+    body = request_json(response.request)
+    assert_no_private_selectors(body, location="verification")
+    if not isinstance(body, dict):
+        raise AssertionError("verification request body is not a JSON object")
+    if body.get("organization_id") != expected_organization_id or body.get("issuer_did") != expected_issuer_did:
+        raise AssertionError("published control verification changed tenant or issuer DID")
+    page.get_by_text("Scan & Verify").wait_for(timeout=15_000)
     return {
         "organization_id": expected_organization_id,
         "issuer_did": expected_issuer_did,

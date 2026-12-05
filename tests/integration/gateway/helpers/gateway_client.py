@@ -17,6 +17,8 @@ from uuid import UUID, uuid4
 
 import httpx
 
+from scripts.official_verification_api import PUBLISHED_CONTROL_ENV
+
 logger = logging.getLogger(__name__)
 
 _FLOW_TYPE_ALIASES = {
@@ -1043,6 +1045,16 @@ class GatewayClient:
         request_uri_method: Literal["get", "post"] = "get",
     ) -> Dict[str, Any]:
         """Register active fixture settings once, then start through the production Gateway."""
+        if os.environ.get(PUBLISHED_CONTROL_ENV) == "1":
+            return await self.start_verification_flow(
+                presentation_policy_id=presentation_policy_id,
+                organization_id=organization_id,
+                issuer_did=issuer_did,
+                trust_profile_id=trust_profile_id,
+                expiry_minutes=15 if expiry_minutes is None else expiry_minutes,
+                oid4vp_profile=oid4vp_profile,
+                request_uri_method=request_uri_method,
+            )
         if oid4vp_profile not in {"standard", "haip"} or request_uri_method not in {"get", "post"}:
             raise ValueError("Unknown verification profile or retrieval method")
         protocol = f"{oid4vp_profile}_signed_{request_uri_method}"

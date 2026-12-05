@@ -44,6 +44,10 @@ from haip_test_certificates import (  # noqa: E402
     load_verifier_environment,
 )
 from official_process_environment import subprocess_environment  # noqa: E402
+from official_verification_api import (  # noqa: E402
+    PUBLISHED_CONTROL_ENV,
+    uses_published_verification_control,
+)
 from official_suite_checkout import verify_checkout  # noqa: E402
 from official_suite_compose import RUN_ID, project_names  # noqa: E402
 from oidf_mdoc_binding_audit import audit as audit_oidf_mdoc_binding  # noqa: E402
@@ -1538,6 +1542,9 @@ def base_environment(args: argparse.Namespace) -> tuple[dict[str, str], dict[str
     environment.setdefault("MARTY_CONFORMANCE_REVIEWER_EMAIL", "conformance.reviewer@elevenid.dev")
     environment["OIDF_MARTY_OPERATOR_EMAIL"] = environment["MARTY_CONFORMANCE_ADMIN_EMAIL"]
     environment["OIDF_MARTY_OPERATOR_PASSWORD"] = environment["MARTY_CONFORMANCE_ADMIN_PASSWORD"]
+    environment.pop(PUBLISHED_CONTROL_ENV, None)
+    if uses_published_verification_control(metadata):
+        environment[PUBLISHED_CONTROL_ENV] = "1"
     return environment, metadata
 
 
@@ -1629,12 +1636,13 @@ def run_oidf(args: argparse.Namespace, environment: dict[str, str]) -> int:
                 "OIDF_VERIFIER_REQUEST_METHOD": ("url_query" if url_query else "request_uri_signed"),
             }
         )
-        registration_result = run(
-            [sys.executable, environment["OIDF_VERIFIER_COMMAND"], "--provision-registrations"],
-            environment,
-        )
-        if registration_result:
-            return registration_result
+        if environment.get(PUBLISHED_CONTROL_ENV) != "1":
+            registration_result = run(
+                [sys.executable, environment["OIDF_VERIFIER_COMMAND"], "--provision-registrations"],
+                environment,
+            )
+            if registration_result:
+                return registration_result
         environment["OIDF_MARTY_FLOW_AUDIT_DIR"] = str(
             args.output_dir / "private" / "oidf-flow-audit"
         )
