@@ -236,7 +236,7 @@ def test_workflow_is_manual_and_monthly_with_isolated_standard_runner_lanes() ->
     assert "github.event_name == 'schedule' || inputs.lane == 'all'" in text
     assert "inputs.lane || 'all'" in text
     assert "pull_request:" not in text
-    assert "runs-on: ubuntu-24.04" in text
+    assert "runs-on: ubuntu-26.04" in text
     for lane in (
         "oid4vci-issuer",
         "oid4vp-final",

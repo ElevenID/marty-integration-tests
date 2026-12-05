@@ -638,7 +638,7 @@ def test_public_boundary_workflow_uses_runner_browser_without_live_download() ->
     )
 
     assert "Verify runner-provided released-stack browser" in workflow
-    assert "runs-on: ubuntu-24.04" in workflow
+    assert "runs-on: ubuntu-26.04" in workflow
     assert 'browser="$(command -v google-chrome)"' in workflow
     assert 'echo "MARTY_PLAYWRIGHT_BROWSER_CHANNEL=chrome" >> "$GITHUB_ENV"' in workflow
     assert "playwright install" not in workflow
