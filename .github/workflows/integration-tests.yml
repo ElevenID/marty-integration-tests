@@ -34,9 +34,8 @@ jobs:
           cache-dependency-glob: pyproject.toml
           cache-suffix: integration-tests
 
-      - name: Install dependencies
-        run: |
-          uv pip install --system -e ".[dev]"
+      - name: Install the Integration package and dependencies
+        run: uv pip install --system ".[dev]"
 
       # Pull-request validation is hermetic and secretless. Full-stack tests
       # are run by the marty-ui release workflow from its attested manifest and

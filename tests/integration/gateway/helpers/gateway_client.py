@@ -17,8 +17,6 @@ from uuid import UUID, uuid4
 
 import httpx
 
-from scripts.official_verification_api import PUBLISHED_CONTROL_ENV
-
 logger = logging.getLogger(__name__)
 
 _FLOW_TYPE_ALIASES = {
@@ -1046,7 +1044,8 @@ class GatewayClient:
         registrar: Optional["GatewayClient"] = None,
     ) -> Dict[str, Any]:
         """Register active fixture settings once, then start through the production Gateway."""
-        if os.environ.get(PUBLISHED_CONTROL_ENV) == "1":
+        # The released-suite dispatcher sets this only for its exact signed control.
+        if os.environ.get("MARTY_PUBLISHED_VERIFICATION_CONTROL") == "1":
             return await self.start_verification_flow(
                 presentation_policy_id=presentation_policy_id,
                 organization_id=organization_id,
