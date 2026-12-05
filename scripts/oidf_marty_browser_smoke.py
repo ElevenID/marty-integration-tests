@@ -230,24 +230,25 @@ def assert_application_request(body: object, binding: Mapping[str, str]) -> None
 
 
 def open_org_console(page: Page, base_url: str) -> None:
-    page.goto(
-        f"{base_url}/console/org/operate/verify",
-        wait_until="domcontentloaded",
-        timeout=30_000,
-    )
-    page.wait_for_timeout(1_000)
-    if public_path(page.url) != "/console/org/setup":
-        return
+    verification_path = "/console/org/operate/verify"
+    verification_url = f"{base_url}{verification_path}"
+    page.goto(verification_url, wait_until="domcontentloaded", timeout=30_000)
 
-    select = page.get_by_role("button", name="Open Org Console")
-    select.wait_for(timeout=30_000)
-    select.click()
-    page.wait_for_url("**/console/org", timeout=15_000)
-    page.goto(
-        f"{base_url}/console/org/operate/verify",
-        wait_until="domcontentloaded",
-        timeout=30_000,
-    )
+    select = page.get_by_role("button", name="Open Org Console", exact=True)
+    ready = page.get_by_role("heading", name="Credential Verification", exact=True)
+    select.or_(ready).first.wait_for(state="visible", timeout=30_000)
+    if public_path(page.url) == "/console/org/setup":
+        select.click()
+        # Current consoles preserve the requested destination. Older releases
+        # land on the organization dashboard after selecting a membership.
+        destination = re.compile(rf"^{re.escape(base_url)}/console/org(?:/operate/verify)?(?:[?#].*)?$")
+        page.wait_for_url(destination, wait_until="commit", timeout=15_000)
+        if public_path(page.url) != verification_path:
+            page.goto(verification_url, wait_until="domcontentloaded", timeout=30_000)
+
+    ready.wait_for(state="visible", timeout=30_000)
+    if public_path(page.url) != verification_path:
+        raise AssertionError("organization console did not open the verification page")
 
 
 def exercise_issuance(

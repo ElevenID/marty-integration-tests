@@ -799,6 +799,24 @@ def run(command: list[str], environment: dict[str, str], *, capture: Path | None
     return completed.returncode
 
 
+def run_official_suite(command: list[str], environment: dict[str, str], *, lane: str) -> int:
+    """Record the synchronous suite call without setup or teardown."""
+    started_at = datetime.now(UTC)
+    started_ns = time.monotonic_ns()
+    result = run(command, environment)
+    elapsed_ns = time.monotonic_ns() - started_ns
+    completed_at = datetime.now(UTC)
+    timing = {
+        "lane": lane,
+        "started_at": started_at.isoformat(),
+        "completed_at": completed_at.isoformat(),
+        "elapsed_ns": elapsed_ns,
+        "exit_code": result,
+    }
+    print("MARTY_OFFICIAL_SUITE_TIMING " + json.dumps(timing, sort_keys=True), flush=True)
+    return result
+
+
 def mask_github_secret(value: str) -> None:
     """Mask a validated disposable secret before third-party suite output."""
     if os.environ.get("GITHUB_ACTIONS") == "true":
@@ -1678,9 +1696,10 @@ def run_oidf(args: argparse.Namespace, environment: dict[str, str]) -> int:
             "--interaction-script",
             str(ROOT / "scripts" / "oidf_marty_verifier.py"),
         ]
-        official_result = run(
+        official_result = run_official_suite(
             official_command,
             environment,
+            lane=args.lane,
         )
         result = browser_result or official_result
         evidence_result = run(
@@ -1864,7 +1883,7 @@ def run_oid4vci_issuer(
                 "OIDF_MARTY_ISSUER_DID": fixtures["oid4vci_issuer_did"],
             }
         )
-        result = run(
+        result = run_official_suite(
             [
                 sys.executable,
                 str(ROOT / "scripts" / "oidf_conformance.py"),
@@ -1883,6 +1902,7 @@ def run_oid4vci_issuer(
                 str(ROOT / "scripts" / "oidf_marty_offer.py"),
             ],
             suite_environment,
+            lane="oid4vci-issuer",
         )
     finally:
         native_error = None
@@ -1960,7 +1980,7 @@ def run_w3c(args: argparse.Namespace, environment: dict[str, str]) -> int:
         mask_github_secret(fixtures["w3c_api_key"])
         suite_environment = dict(environment)
         suite_environment["W3C_VC_API_KEY"] = fixtures["w3c_api_key"]
-        result = run(
+        result = run_official_suite(
             [
                 sys.executable,
                 str(ROOT / "scripts" / "w3c_vc_conformance.py"),
@@ -1986,6 +2006,7 @@ def run_w3c(args: argparse.Namespace, environment: dict[str, str]) -> int:
                 "--install",
             ],
             suite_environment,
+            lane="w3c-v2",
         )
         if result:
             return result
@@ -2053,7 +2074,7 @@ def run_eudi(args: argparse.Namespace, environment: dict[str, str]) -> int:
                 "EUDI_TEST_OPEN_BADGE_TEMPLATE_ID": fixtures["eudi_open_badge_template_id"],
             }
         )
-        result = run(
+        result = run_official_suite(
             [
                 sys.executable,
                 str(ROOT / "scripts" / "eudi_reference_interop.py"),
@@ -2070,6 +2091,7 @@ def run_eudi(args: argparse.Namespace, environment: dict[str, str]) -> int:
                 str(args.output_dir / "raw" / "eudi"),
             ],
             suite_environment,
+            lane="eudi",
         )
     finally:
         compose_log = args.output_dir / "private" / "compose.log"
