@@ -1043,6 +1043,7 @@ class GatewayClient:
         expiry_minutes: Optional[int] = None,
         oid4vp_profile: Literal["standard", "haip"] = "standard",
         request_uri_method: Literal["get", "post"] = "get",
+        registrar: Optional["GatewayClient"] = None,
     ) -> Dict[str, Any]:
         """Register active fixture settings once, then start through the production Gateway."""
         if os.environ.get(PUBLISHED_CONTROL_ENV) == "1":
@@ -1057,6 +1058,7 @@ class GatewayClient:
             )
         if oid4vp_profile not in {"standard", "haip"} or request_uri_method not in {"get", "post"}:
             raise ValueError("Unknown verification profile or retrieval method")
+        registrar = registrar or self
         protocol = f"{oid4vp_profile}_signed_{request_uri_method}"
         fixture = (organization_id, presentation_policy_id, trust_profile_id, issuer_did, protocol, expiry_minutes)
         tenant = {"X-Organization-ID": organization_id}
@@ -1064,12 +1066,12 @@ class GatewayClient:
         async with self._verification_registration_lock:
             registration_id = self._verification_registrations.get(fixture)
             if registration_id is None:
-                definition = await self.create_flow_definition(
+                definition = await registrar.create_flow_definition(
                     organization_id, "EUDI registered verification", flow_type="oid4vp_presentation",
                     presentation_policy_id=presentation_policy_id, trust_profile_id=trust_profile_id,
                 )
                 definition_id = str(UUID(definition["id"]))
-                active = await self._request(
+                active = await registrar._request(
                     "POST", f"/v1/flows/definitions/{definition_id}/activate",
                     json=body, headers=tenant,
                 )
@@ -1086,7 +1088,7 @@ class GatewayClient:
                 }
                 if expiry_minutes is not None:
                     configuration["expiry_minutes"] = expiry_minutes
-                await self._request(
+                await registrar._request(
                     "PUT", f"/v1/flows/verification-registrations/{registration_id}",
                     json=configuration, headers=tenant,
                 )

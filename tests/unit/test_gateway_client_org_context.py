@@ -591,7 +591,8 @@ async def test_activate_application_template_uses_public_lifecycle_route() -> No
 
 
 @pytest.mark.asyncio
-async def test_eudi_registered_start_reuses_fixture_and_preserves_wallet_request() -> None:
+@pytest.mark.parametrize("separate_registrar", [False, True])
+async def test_registered_start_reuses_fixture_and_preserves_wallet_request(separate_registrar: bool) -> None:
     client = GatewayClient("https://gateway.example")
     definition_id = "12345678-1234-1234-1234-123456789abc"
     wallet = {
@@ -599,22 +600,32 @@ async def test_eudi_registered_start_reuses_fixture_and_preserves_wallet_request
         "request_uri": "openid4vp://authorize?request_uri=https%3A%2F%2Fgateway.example%2Frequest",
         "qr_code_data": "openid4vp://authorize?request_uri=https%3A%2F%2Fgateway.example%2Frequest",
     }
-    client._request = AsyncMock(side_effect=[
-        {"id": definition_id}, {"id": definition_id, "version": 2}, {}, wallet, wallet,
-    ])
+    registrar = GatewayClient("https://gateway.example") if separate_registrar else client
+    setup_responses = [{"id": definition_id}, {"id": definition_id, "version": 2}, {}]
+    if separate_registrar:
+        registrar._request = AsyncMock(side_effect=setup_responses)
+        client._request = AsyncMock(side_effect=[wallet, wallet])
+    else:
+        client._request = AsyncMock(side_effect=[*setup_responses, wallet, wallet])
     fixture = dict(
         organization_id="org-1", presentation_policy_id="policy-1", issuer_did="did:web:gateway.example",
-        trust_profile_id="trust-1", expiry_minutes=1,
+        trust_profile_id="trust-1", expiry_minutes=1, registrar=registrar,
     )
     try:
         first = await client.start_registered_verification_flow(**fixture)
         second = await client.start_registered_verification_flow(**fixture)
     finally:
-        await client.client.aclose()
+        await client.close()
+        if separate_registrar:
+            await registrar.close()
 
     assert first == second
     assert first["request_uri"] == wallet["qr_code_data"]
-    create, activate, register, start, repeat = client._request.await_args_list
+    if separate_registrar:
+        create, activate, register = registrar._request.await_args_list
+        start, repeat = client._request.await_args_list
+    else:
+        create, activate, register, start, repeat = client._request.await_args_list
     assert create.args == ("POST", "/v1/flows/definitions")
     assert create.kwargs["json"]["trust_profile_id"] == "trust-1"
     assert activate.args == ("POST", f"/v1/flows/definitions/{definition_id}/activate")

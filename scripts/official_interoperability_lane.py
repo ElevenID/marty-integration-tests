@@ -119,7 +119,7 @@ OID4VP_BROWSER_RUNTIME_DIAGNOSTIC_CLASSES = {
     "invalid-signing-identity": re.compile(r"(?i)OID4VP issuer DID returned an invalid signing identity"),
     "request-signing-failed": re.compile(r"(?i)(?:Issuer DID request signing failed|Failed to sign Request Object)"),
     "issuer-resolver-unavailable": re.compile(r"(?i)(?:OID4VP )?issuer DID resolver is unavailable"),
-    "public-flow-http-500": re.compile(r"(?i)(?:POST\s+)?/v1/flows/verify.{0,120}\b500\b"),
+    "public-flow-http-500": re.compile(r"(?i)(?:POST\s+)?/v1/flows/(?:verify|verification-registrations/[a-z0-9_-]+/start).{0,120}\b500\b"),
     "flow-runtime-exception": re.compile(r"(?i)(?:Exception in ASGI application|Traceback \(most recent call last\))"),
 }
 

@@ -257,7 +257,7 @@ EUDI_FAILURE_DIAGNOSTIC_PATTERNS = {
     "issuer-identity-resolution": re.compile(r"(?i)/v1/signing-keys/issuer-identities/resolve\b"),
     "issuer-identity-provisioning": re.compile(r"(?i)/v1/signing-keys/issuer-identities\b"),
     "credential-template-provisioning": re.compile(r"(?i)/v1/credential-templates\b"),
-    "verification-flow-start": re.compile(r"(?i)/v1/flows/verify\b"),
+    "verification-flow-start": re.compile(r"(?i)/v1/flows/(?:verify|verification-registrations/[a-z0-9_-]+/start)\b"),
     "wallet-offer-resolution": re.compile(r"(?i)/issuance/resolve-offer\b"),
     "wallet-preauthorized-issuance": re.compile(r"(?i)/issuance/pre-auth\b"),
     "wallet-presentation": re.compile(r"(?i)/presentation/(?:submit|direct-post|build-vp-token)\b"),
