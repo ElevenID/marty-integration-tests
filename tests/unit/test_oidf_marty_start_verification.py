@@ -142,14 +142,17 @@ def test_start_flow_sends_authenticated_gateway_request(monkeypatch: pytest.Monk
         return {"authorization_request": "openid4vp://authorize?request_uri=https://marty.test/request"}
 
     monkeypatch.setattr(oidf_start, "authenticated_json_request", fake_request)
-    result = oidf_start.start_flow("https://marty.test", "session-1", {"presentation_policy_id": "policy-1"})
+    result = oidf_start.start_flow("https://marty.test", "session-1", {
+        "organization_id": "org-1", "presentation_policy_id": "registered-policy",
+        "oid4vp_profile": "standard", "request_transport": "request_uri", "request_uri_method": "post",
+    })
     assert result["authorization_request"].startswith("openid4vp://")
     assert captured == {
         "origin": "https://marty.test",
         "session_id": "session-1",
-        "path": "/v1/flows/verify",
+        "path": "/v1/flows/verification-registrations/oidf-standard_signed_post/start",
         "method": "POST",
-        "json_body": {"presentation_policy_id": "policy-1"},
+        "json_body": {"organization_id": "org-1"},
     }
 
 
@@ -409,7 +412,7 @@ def test_main_governs_the_module_issuer_before_starting_the_flow(
             events.append(f"start:{gateway}:{session}")
             or {
                 "instance_id": "flow-1",
-                "authorization_request": "openid4vp://authorize?request_uri=https://marty.test/request",
+                "qr_code_data": "openid4vp://authorize?request_uri=https://marty.test/request",
             }
         ),
     )

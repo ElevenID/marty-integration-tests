@@ -174,6 +174,7 @@ def authenticated_json_request(
     *,
     method: str = "GET",
     json_body: object | None = None,
+    allow_empty: bool = False,
 ) -> object:
     """Call a Marty HTTPS gateway endpoint with a normal gateway session.
 
@@ -199,6 +200,8 @@ def authenticated_json_request(
         )
     if not 200 <= status < 300:
         raise PublicGatewayHttpError(status, f"public gateway {method} {path} returned HTTP {status}: {body[:300]}")
+    if allow_empty and not body.strip():
+        return None
     import json
 
     try:

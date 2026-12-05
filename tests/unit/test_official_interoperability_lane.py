@@ -1642,6 +1642,20 @@ def test_eudi_runtime_diagnostics_reject_unknown_mdoc_error_kind() -> None:
     assert "marty-mdoc-error-kind-private-arbitrary-value" not in classes
 
 
+def test_eudi_token_exchange_diagnostics_keep_only_allowlisted_pairs() -> None:
+    classes = lane.classify_eudi_runtime_diagnostics(
+        "wallet | eudi_token_exchange=token-exchange-issuance-path-invalid-grant private_endpoint=private\n"
+        "wallet | eudi_token_exchange=token-exchange-federation-path-http-404\n"
+        "wallet | eudi_token_exchange=token-exchange-issuance-path-invalid-grant\n"
+        "wallet | eudi_token_exchange=token-exchange-custom-path-secret-identifier\n"
+        "wallet | eudi_token_exchange=token-exchange-other-path-http-404/secret"
+    )
+    assert classes == [
+        "token-exchange-federation-path-http-404",
+        "token-exchange-issuance-path-invalid-grant",
+    ]
+
+
 def test_eudi_runtime_diagnostic_never_prints_private_log_text(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],

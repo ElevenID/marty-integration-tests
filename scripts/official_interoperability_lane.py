@@ -31,6 +31,7 @@ if str(SCRIPTS) not in sys.path:
 
 from eudi_runtime_diagnostic_contract import (  # noqa: E402
     EUDI_RUNTIME_DIAGNOSTIC_CATEGORIES,
+    TOKEN_EXCHANGE_DIAGNOSTIC_CATEGORIES,
     EUDI_RUNTIME_DIAGNOSTIC_SCHEMA,
     MDOC_DEVICE_AUTH_ERROR_KINDS,
 )
@@ -302,6 +303,7 @@ MDOC_RUNTIME_DIAGNOSTIC_CLASSES = {
     "presentation-invalid": re.compile(r"(?i)(?:invalid_presentation|invalid presentation)"),
     "dcql-contract": re.compile(r"(?i)(?:\bdcql\b|mso_mdoc.{0,80}\bclaims\b)"),
 }
+TOKEN_EXCHANGE_DIAGNOSTIC = re.compile(r"(?:^|\s)eudi_token_exchange=([a-z0-9-]+)(?=\s|$)")
 MDOC_DEVICE_AUTH_ERROR_KIND = re.compile(r"\bdevice_auth_error_kind=([a-z0-9-]+)\b")
 
 if not set(EUDI_RUNTIME_DIAGNOSTIC_CLASSES).issubset(
@@ -922,6 +924,9 @@ def classify_eudi_runtime_diagnostics(text: str) -> list[str]:
         f"marty-mdoc-error-kind-{kind}"
         for kind in sorted(observed_mdoc_error_kinds)
     )
+    categories.extend(sorted(
+        set(TOKEN_EXCHANGE_DIAGNOSTIC.findall(text)) & TOKEN_EXCHANGE_DIAGNOSTIC_CATEGORIES
+    ))
     return categories or ["unclassified-runtime-failure"]
 
 
@@ -1624,6 +1629,12 @@ def run_oidf(args: argparse.Namespace, environment: dict[str, str]) -> int:
                 "OIDF_VERIFIER_REQUEST_METHOD": ("url_query" if url_query else "request_uri_signed"),
             }
         )
+        registration_result = run(
+            [sys.executable, environment["OIDF_VERIFIER_COMMAND"], "--provision-registrations"],
+            environment,
+        )
+        if registration_result:
+            return registration_result
         environment["OIDF_MARTY_FLOW_AUDIT_DIR"] = str(
             args.output_dir / "private" / "oidf-flow-audit"
         )

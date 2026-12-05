@@ -588,3 +588,44 @@ async def test_activate_application_template_uses_public_lifecycle_route() -> No
         "POST",
         "/v1/application-templates/application-template-1/activate",
     )
+
+
+@pytest.mark.asyncio
+async def test_eudi_registered_start_reuses_fixture_and_preserves_wallet_request() -> None:
+    client = GatewayClient("https://gateway.example")
+    definition_id = "12345678-1234-1234-1234-123456789abc"
+    wallet = {
+        "instance_id": "flow-1",
+        "request_uri": "openid4vp://authorize?request_uri=https%3A%2F%2Fgateway.example%2Frequest",
+        "qr_code_data": "openid4vp://authorize?request_uri=https%3A%2F%2Fgateway.example%2Frequest",
+    }
+    client._request = AsyncMock(side_effect=[
+        {"id": definition_id}, {"id": definition_id, "version": 2}, {}, wallet, wallet,
+    ])
+    fixture = dict(
+        organization_id="org-1", presentation_policy_id="policy-1", issuer_did="did:web:gateway.example",
+        trust_profile_id="trust-1", expiry_minutes=1,
+    )
+    try:
+        first = await client.start_registered_verification_flow(**fixture)
+        second = await client.start_registered_verification_flow(**fixture)
+    finally:
+        await client.client.aclose()
+
+    assert first == second
+    assert first["request_uri"] == wallet["qr_code_data"]
+    create, activate, register, start, repeat = client._request.await_args_list
+    assert create.args == ("POST", "/v1/flows/definitions")
+    assert create.kwargs["json"]["trust_profile_id"] == "trust-1"
+    assert activate.args == ("POST", f"/v1/flows/definitions/{definition_id}/activate")
+    assert register.args[0] == "PUT"
+    assert register.kwargs["json"] == {
+        "organization_id": "org-1", "definition_id": definition_id, "definition_version": 2,
+        "issuer_did": "did:web:gateway.example", "protocol": "standard_signed_get", "expiry_minutes": 1,
+    }
+    assert start.args == ("POST", register.args[1] + "/start")
+    assert start.kwargs["json"] == {"organization_id": "org-1"}
+    assert start.args == repeat.args
+    assert start.kwargs["json"] == repeat.kwargs["json"]
+    assert start.kwargs["headers"]["X-Organization-ID"] == "org-1"
+    assert start.kwargs["headers"]["Idempotency-Key"] != repeat.kwargs["headers"]["Idempotency-Key"]

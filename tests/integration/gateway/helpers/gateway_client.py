@@ -6,12 +6,14 @@ for all endpoints used by the UI. Handles authentication, error handling, and
 response parsing.
 """
 
+import asyncio
 import base64
 import json
 import logging
 import os
 from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional
 from urllib.parse import unquote
+from uuid import UUID, uuid4
 
 import httpx
 
@@ -83,6 +85,8 @@ class GatewayClient:
             timeout=timeout,
             follow_redirects=True,
         )
+        self._verification_registrations: dict[tuple, str] = {}
+        self._verification_registration_lock = asyncio.Lock()
         self._auth_token: Optional[str] = None
         self._session_id: Optional[str] = None
 
@@ -1026,6 +1030,65 @@ class GatewayClient:
             json=payload,
             headers={"X-Organization-ID": organization_id},
         )
+
+    async def start_registered_verification_flow(
+        self,
+        *,
+        presentation_policy_id: str,
+        organization_id: str,
+        issuer_did: str,
+        trust_profile_id: Optional[str] = None,
+        expiry_minutes: Optional[int] = None,
+        oid4vp_profile: Literal["standard", "haip"] = "standard",
+        request_uri_method: Literal["get", "post"] = "get",
+    ) -> Dict[str, Any]:
+        """Register active fixture settings once, then start through the production Gateway."""
+        if oid4vp_profile not in {"standard", "haip"} or request_uri_method not in {"get", "post"}:
+            raise ValueError("Unknown verification profile or retrieval method")
+        protocol = f"{oid4vp_profile}_signed_{request_uri_method}"
+        fixture = (organization_id, presentation_policy_id, trust_profile_id, issuer_did, protocol, expiry_minutes)
+        tenant = {"X-Organization-ID": organization_id}
+        body = {"organization_id": organization_id}
+        async with self._verification_registration_lock:
+            registration_id = self._verification_registrations.get(fixture)
+            if registration_id is None:
+                definition = await self.create_flow_definition(
+                    organization_id, "EUDI registered verification", flow_type="oid4vp_presentation",
+                    presentation_policy_id=presentation_policy_id, trust_profile_id=trust_profile_id,
+                )
+                definition_id = str(UUID(definition["id"]))
+                active = await self._request(
+                    "POST", f"/v1/flows/definitions/{definition_id}/activate",
+                    json=body, headers=tenant,
+                )
+                version = active.get("version")
+                if active.get("id") != definition_id or type(version) is not int or version < 1:
+                    raise GatewayClientError("Gateway returned a different or unversioned Flow definition")
+                registration_id = f"eudi-{uuid4().hex}"
+                configuration = {
+                    **body,
+                    "definition_id": definition_id,
+                    "definition_version": version,
+                    "issuer_did": issuer_did,
+                    "protocol": protocol,
+                }
+                if expiry_minutes is not None:
+                    configuration["expiry_minutes"] = expiry_minutes
+                await self._request(
+                    "PUT", f"/v1/flows/verification-registrations/{registration_id}",
+                    json=configuration, headers=tenant,
+                )
+                self._verification_registrations[fixture] = registration_id
+        started = await self._request(
+            "POST", f"/v1/flows/verification-registrations/{registration_id}/start",
+            json=body, headers={**tenant, "Idempotency-Key": str(uuid4())},
+        )
+        wallet_request = started.get("qr_code_data")
+        if not isinstance(wallet_request, str) or not wallet_request.startswith("openid4vp://"):
+            raise GatewayClientError("Gateway returned no complete OID4VP wallet request")
+        if started.get("request_uri") != wallet_request:
+            raise GatewayClientError("Gateway returned conflicting OID4VP wallet requests")
+        return started
 
     async def get_verification_request(self, instance_id: str) -> Dict[str, Any]:
         """Get verification request object (wallet fetches this)"""

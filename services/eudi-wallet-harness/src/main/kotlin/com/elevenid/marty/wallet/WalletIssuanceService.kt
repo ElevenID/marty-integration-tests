@@ -73,6 +73,39 @@ object WalletIssuanceService {
         return protocolError?.let { "$errorClass-$it" } ?: errorClass
     }
 
+    internal fun tokenExchangeDiagnostic(
+        endpoint: URI,
+        failure: CredentialIssuanceError.AccessTokenRequestFailed,
+    ): String {
+        val route = when {
+            endpoint.rawPath == "/v1/issuance/token" -> "issuance-path"
+            endpoint.rawPath?.matches(Regex("/realms/[^/]+/protocol/openid-connect/token")) == true -> "federation-path"
+            else -> "other-path"
+        }
+        val outcome = when (failure.error) {
+            "invalid_grant" -> "invalid-grant"
+            "invalid_dpop_proof" -> "invalid-dpop-proof"
+            "invalid_client" -> "invalid-client"
+            "invalid_request" -> "invalid-request"
+            "unsupported_grant_type" -> "unsupported-grant-type"
+            else -> when (
+                failure.error.takeIf { it.startsWith("Token request failed with ") }
+                    ?.removePrefix("Token request failed with ")
+                    ?.substringBefore(' ')
+                    ?.toIntOrNull() ?: 0
+            ) {
+                401 -> "http-401"
+                404 -> "http-404"
+                410 -> "http-410"
+                429 -> "http-429"
+                in 400..499 -> "http-client-error"
+                in 500..599 -> "http-server-error"
+                else -> "unclassified"
+            }
+        }
+        return "token-exchange-$route-$outcome"
+    }
+
     /**
      * Reduce the official library's nested failures to a stable, public-safe
      * diagnostic code. The complete exception remains in the private service
@@ -472,7 +505,15 @@ object WalletIssuanceService {
                 log.info("Authorizing with pre-authorized code (txCode=${txCode != null})")
                 val authorized = issuanceStage("authorization") {
                     with(issuer) {
-                        authorizeWithPreAuthorizationCode(txCode).getOrThrow()
+                        authorizeWithPreAuthorizationCode(txCode).getOrElse { failure ->
+                            if (failure is CredentialIssuanceError.AccessTokenRequestFailed) {
+                                log.info(
+                                    "eudi_token_exchange={}",
+                                    tokenExchangeDiagnostic(offer.authorizationServerMetadata.tokenEndpointURI, failure),
+                                )
+                            }
+                            throw failure
+                        }
                     }
                 }
                 log.info("Authorization successful")

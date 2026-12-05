@@ -321,19 +321,65 @@ def flow_body(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def start_flow(gateway_url: str, session_id: str, body: dict[str, Any]) -> dict[str, Any]:
-    """Start through the same public gateway helper used for OIDC login.
+def registration_protocol(profile: str, transport: str, method: str) -> str:
+    if transport == "url_query":
+        if profile != "standard":
+            raise ValueError("HAIP does not support unsigned URL query")
+        return "standard_url_query"
+    return f"{profile}_signed_{method}"
 
-    The shared helper honors ``OIDF_MARTY_RESOLVE_IP`` for a disposable local
-    TLS hostname without replacing the published URL with a Docker service
-    address. Remote and certification deployments simply use DNS.
-    """
+
+def provision_registrations(gateway_url: str, session_id: str) -> None:
+    organization_id = required_env("OIDF_MARTY_ORGANIZATION_ID")
+    profile = required_env("OIDF_MARTY_VERIFIER_PROFILE")
+    if profile not in {"standard", "haip"}:
+        raise ValueError("OIDF verifier profile is invalid")
+    transport = required_env("OIDF_VERIFIER_REQUEST_METHOD")
+    if transport not in {"url_query", "request_uri_signed"}:
+        raise ValueError("OIDF request method is invalid")
+    policy_id = required_env("OIDF_MARTY_PRESENTATION_POLICY_ID")
+    definition = authenticated_json_request(
+        gateway_url, session_id, "/v1/flows/definitions", method="POST",
+        json_body={
+            "organization_id": organization_id,
+            "name": "OIDF registered verification",
+            "flow_type": "oid4vp_presentation",
+            "presentation_policy_id": policy_id,
+            "trust_profile_id": required_env("OIDF_MARTY_TRUST_PROFILE_ID"),
+        },
+    )
+    definition_id = _resource_id(definition, "OIDF verification definition")
+    if not re.fullmatch(r"[a-z0-9-]{1,64}", definition_id):
+        raise RuntimeError("Gateway returned an invalid verification definition identifier")
+    active = authenticated_json_request(
+        gateway_url, session_id, f"/v1/flows/definitions/{definition_id}/activate",
+        method="POST", json_body={"organization_id": organization_id},
+    )
+    version = active.get("version") if isinstance(active, dict) else None
+    if _resource_id(active, "Active OIDF verification definition") != definition_id or type(version) is not int or version < 1:
+        raise RuntimeError("Gateway returned a different or unversioned verification definition")
+    methods = ("get",) if transport == "url_query" else ("get", "post")
+    for method in methods:
+        protocol = registration_protocol(profile, transport, method)
+        authenticated_json_request(
+            gateway_url, session_id, f"/v1/flows/verification-registrations/oidf-{protocol}",
+            method="PUT", allow_empty=True,
+            json_body={
+                "organization_id": organization_id,
+                "definition_id": definition_id,
+                "definition_version": version,
+                "issuer_did": required_env("OIDF_MARTY_ISSUER_DID"),
+                "protocol": protocol,
+            },
+        )
+
+
+def start_flow(gateway_url: str, session_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Start using the previously approved registration and normal Gateway identity."""
+    protocol = registration_protocol(body["oid4vp_profile"], body["request_transport"], body["request_uri_method"])
     data = authenticated_json_request(
-        gateway_url,
-        session_id,
-        "/v1/flows/verify",
-        method="POST",
-        json_body=body,
+        gateway_url, session_id, f"/v1/flows/verification-registrations/oidf-{protocol}/start",
+        method="POST", json_body={"organization_id": body["organization_id"]},
     )
     if not isinstance(data, dict):
         raise RuntimeError("Marty verifier flow response is not a JSON object")
@@ -413,6 +459,10 @@ def gateway_session_id() -> str:
 
 
 def main() -> int:
+    if sys.argv[1:] == ["--provision-registrations"]:
+        gateway = https_url(required_env("OIDF_MARTY_GATEWAY_URL"), "OIDF_MARTY_GATEWAY_URL")
+        provision_registrations(gateway, gateway_session_id())
+        return 0
     payload = json.load(sys.stdin)
     if not isinstance(payload, dict):
         raise ValueError("OIDF flow input must be a JSON object")
@@ -421,9 +471,9 @@ def main() -> int:
     govern_official_module_issuer(gateway, session_id, payload)
     result = start_flow(gateway, session_id, flow_body(payload))
     write_private_flow_audit(payload, result)
-    value = result.get("authorization_request") or result.get("request_uri")
+    value = result.get("qr_code_data")
     if not isinstance(value, str) or not value:
-        raise RuntimeError("Marty flow response has no authorization_request or request_uri")
+        raise RuntimeError("Marty flow response has no complete wallet authorization request")
     print(json.dumps({"authorization_request": value}))
     return 0
 

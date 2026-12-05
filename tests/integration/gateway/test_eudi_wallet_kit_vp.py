@@ -692,7 +692,7 @@ class TestOID4VPAuthorizationRequest:
         vp_age_policy,
     ):
         """Starting a verification flow produces an openid4vp:// request URI."""
-        flow = await authenticated_gateway_client.start_verification_flow(
+        flow = await authenticated_gateway_client.start_registered_verification_flow(
             presentation_policy_id=vp_age_policy["id"],
             organization_id=vp_age_policy["organization_id"],
             issuer_did=vp_age_policy["_request_object_issuer_did"],
@@ -712,7 +712,7 @@ class TestOID4VPAuthorizationRequest:
         vp_age_policy,
     ):
         """Authorization request JWT has required OID4VP fields."""
-        flow = await authenticated_gateway_client.start_verification_flow(
+        flow = await authenticated_gateway_client.start_registered_verification_flow(
             presentation_policy_id=vp_age_policy["id"],
             organization_id=vp_age_policy["organization_id"],
             issuer_did=vp_age_policy["_request_object_issuer_did"],
@@ -750,7 +750,7 @@ class TestOID4VPAuthorizationRequest:
         vp_age_policy,
     ):
         """Authorization request includes a DCQL query by default."""
-        flow = await authenticated_gateway_client.start_verification_flow(
+        flow = await authenticated_gateway_client.start_registered_verification_flow(
             presentation_policy_id=vp_age_policy["id"],
             organization_id=vp_age_policy["organization_id"],
             issuer_did=vp_age_policy["_request_object_issuer_did"],
@@ -793,7 +793,7 @@ class TestOID4VPSdJwtPresentation:
     ):
         """The pinned EUDI OID4VP library resolves and dispatches the real request."""
         record_property("evidence_id", "eudi.oid4vp.haip.resolve-dispatch.v1")
-        flow = await authenticated_gateway_client.start_verification_flow(
+        flow = await authenticated_gateway_client.start_registered_verification_flow(
             presentation_policy_id=vp_age_policy["id"],
             organization_id=vp_age_policy["organization_id"],
             issuer_did=vp_age_policy["_request_object_issuer_did"],
@@ -853,7 +853,7 @@ class TestOID4VPSdJwtPresentation:
     ) -> None:
         """A byte-identical accepted response cannot complete the flow twice."""
         record_property("evidence_id", "eudi.oid4vp.replayed-response.v1")
-        flow = await authenticated_gateway_client.start_verification_flow(
+        flow = await authenticated_gateway_client.start_registered_verification_flow(
             presentation_policy_id=vp_age_policy["id"],
             organization_id=vp_age_policy["organization_id"],
             issuer_did=vp_age_policy["_request_object_issuer_did"],
@@ -908,7 +908,7 @@ class TestOID4VPSdJwtPresentation:
     ) -> None:
         """Mutation after official-library signing must produce a deny decision."""
         record_property("evidence_id", "eudi.oid4vp.invalid-signature.v1")
-        flow = await authenticated_gateway_client.start_verification_flow(
+        flow = await authenticated_gateway_client.start_registered_verification_flow(
             presentation_policy_id=vp_age_policy["id"],
             organization_id=vp_age_policy["organization_id"],
             issuer_did=vp_age_policy["_request_object_issuer_did"],
@@ -990,7 +990,7 @@ class TestOID4VPSdJwtPresentation:
     ) -> None:
         """The official EUDI resolver cannot use an already-expired request."""
         record_property("evidence_id", "eudi.oid4vp.expired-request.v1")
-        flow = await authenticated_gateway_client.start_verification_flow(
+        flow = await authenticated_gateway_client.start_registered_verification_flow(
             presentation_policy_id=vp_age_policy["id"],
             organization_id=vp_age_policy["organization_id"],
             issuer_did=vp_age_policy["_request_object_issuer_did"],
@@ -1029,7 +1029,7 @@ class TestOID4VPSdJwtPresentation:
         credential = issued_sd_jwt_credential["credential"]
 
         # Start verification flow
-        flow = await authenticated_gateway_client.start_verification_flow(
+        flow = await authenticated_gateway_client.start_registered_verification_flow(
             presentation_policy_id=vp_age_policy["id"],
             organization_id=vp_age_policy["organization_id"],
             issuer_did=vp_age_policy["_request_object_issuer_did"],
@@ -1098,7 +1098,7 @@ class TestOID4VPSdJwtPresentation:
         """Present SD-JWT VC with identity claims (name + DOB) to verifier."""
         credential = issued_sd_jwt_credential["credential"]
 
-        flow = await authenticated_gateway_client.start_verification_flow(
+        flow = await authenticated_gateway_client.start_registered_verification_flow(
             presentation_policy_id=vp_identity_policy["id"],
             organization_id=vp_identity_policy["organization_id"],
             issuer_did=vp_identity_policy["_request_object_issuer_did"],
@@ -1144,7 +1144,7 @@ class TestOID4VPSdJwtPresentation:
         """After VP submission, the verification result is retrievable."""
         credential = issued_sd_jwt_credential["credential"]
 
-        flow = await authenticated_gateway_client.start_verification_flow(
+        flow = await authenticated_gateway_client.start_registered_verification_flow(
             presentation_policy_id=vp_age_policy["id"],
             organization_id=vp_age_policy["organization_id"],
             issuer_did=vp_age_policy["_request_object_issuer_did"],
@@ -1259,7 +1259,7 @@ class TestMDocPresentation:
         record_property("evidence_id", "eudi.oid4vp.mdoc-device-response.v1")
         credential = issued_mdoc_credential["credential"]
 
-        flow = await authenticated_gateway_client.start_verification_flow(
+        flow = await authenticated_gateway_client.start_registered_verification_flow(
             presentation_policy_id=vp_mdoc_policy["id"],
             organization_id=vp_mdoc_policy["organization_id"],
             trust_profile_id=vp_mdoc_policy["_trust_profile_id"],
@@ -1393,7 +1393,7 @@ class TestEndToEndIssuanceAndPresentation:
         logger.info("[E2E] Policy created and activated: %s", policy["id"])
 
         # 5. Start verification flow
-        flow = await authenticated_gateway_client.start_verification_flow(
+        flow = await authenticated_gateway_client.start_registered_verification_flow(
             presentation_policy_id=policy["id"],
             organization_id=policy["organization_id"],
             trust_profile_id=vp_sd_jwt_trust_profile["id"],
@@ -1474,7 +1474,7 @@ class TestEndToEndIssuanceAndPresentation:
         )
 
         # 11. Present the same immutable credential in a fresh OID4VP session.
-        revoked_flow = await authenticated_gateway_client.start_verification_flow(
+        revoked_flow = await authenticated_gateway_client.start_registered_verification_flow(
             presentation_policy_id=policy["id"],
             organization_id=policy["organization_id"],
             trust_profile_id=vp_sd_jwt_trust_profile["id"],

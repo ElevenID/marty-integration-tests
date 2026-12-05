@@ -415,7 +415,7 @@ class TestDtcWalletAuthorizationRequest:
         dtc_vp_policy,
     ):
         """Starting a DTC verification flow produces an openid4vp:// URI."""
-        flow = await authenticated_gateway_client.start_verification_flow(
+        flow = await authenticated_gateway_client.start_registered_verification_flow(
             presentation_policy_id=dtc_vp_policy["id"],
             organization_id=dtc_vp_policy["organization_id"],
             trust_profile_id=dtc_vp_policy["_trust_profile_id"],
@@ -434,7 +434,7 @@ class TestDtcWalletAuthorizationRequest:
         dtc_vp_policy,
     ):
         """DTC authorization request includes a DCQL query by default."""
-        flow = await authenticated_gateway_client.start_verification_flow(
+        flow = await authenticated_gateway_client.start_registered_verification_flow(
             presentation_policy_id=dtc_vp_policy["id"],
             organization_id=dtc_vp_policy["organization_id"],
             trust_profile_id=dtc_vp_policy["_trust_profile_id"],
@@ -478,7 +478,7 @@ class TestDtcWalletPresentation:
         credential = issued_dtc_credential["credential"]
 
         # Start verification flow
-        flow = await authenticated_gateway_client.start_verification_flow(
+        flow = await authenticated_gateway_client.start_registered_verification_flow(
             presentation_policy_id=dtc_vp_policy["id"],
             organization_id=dtc_vp_policy["organization_id"],
             trust_profile_id=dtc_vp_policy["_trust_profile_id"],
@@ -520,7 +520,7 @@ class TestDtcWalletPresentation:
         """Present DTC with identity-only policy (no biometrics)."""
         credential = issued_dtc_credential["credential"]
 
-        flow = await authenticated_gateway_client.start_verification_flow(
+        flow = await authenticated_gateway_client.start_registered_verification_flow(
             presentation_policy_id=dtc_identity_vp_policy["id"],
             organization_id=dtc_identity_vp_policy["organization_id"],
             trust_profile_id=dtc_identity_vp_policy["_trust_profile_id"],
@@ -627,7 +627,7 @@ class TestDtcWalletEndToEnd:
         logger.info("[DTC E2E] Verification policy activated: %s", policy["id"])
 
         # 5. Start OID4VP verification flow
-        flow = await authenticated_gateway_client.start_verification_flow(
+        flow = await authenticated_gateway_client.start_registered_verification_flow(
             presentation_policy_id=policy["id"],
             organization_id=policy["organization_id"],
             trust_profile_id=dtc_mdoc_resources["trust_profile_id"],

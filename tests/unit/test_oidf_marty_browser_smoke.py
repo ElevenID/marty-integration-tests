@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import importlib.util
+from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -198,84 +201,58 @@ def test_browser_issuance_application_request_cannot_change_binding(
         browser_smoke.assert_application_request(body, binding)
 
 
-def test_browser_verification_request_requires_exact_public_identity() -> None:
-    assert browser_smoke.assert_verification_request(
-        {
-            "organization_id": "org-1",
-            "issuer_did": "did:web:marty-oidf.test:orgs:org-1",
-        },
-        expected_organization_id="org-1",
-        expected_issuer_did="did:web:marty-oidf.test:orgs:org-1",
-    ) == {
-        "organization_id": "org-1",
-        "issuer_did": "did:web:marty-oidf.test:orgs:org-1",
-    }
+def test_browser_registered_start_accepts_only_exact_tenant() -> None:
+    browser_smoke.assert_verification_request(
+        {"organization_id": "org-1"}, expected_organization_id="org-1",
+    )
 
 
 @pytest.mark.parametrize(
     "body",
     [
-        {"organization_id": "org-2", "issuer_did": "did:web:marty-oidf.test:orgs:org-1"},
-        {"organization_id": "org-1", "issuer_did": "did:web:marty-oidf.test:orgs:org-2"},
-        {
-            "organization_id": "org-1",
-            "issuer_did": "did:web:marty-oidf.test:orgs:org-1",
-            "issuer_profile_id": "private-selector",
-        },
+        {"organization_id": "org-2"},
+        {"organization_id": "org-1", "issuer_did": "did:web:substituted.example"},
+        {"organization_id": "org-1", "issuer_profile_id": "private-selector"},
     ],
 )
-def test_browser_verification_request_rejects_substitution_and_private_selectors(
-    body: dict[str, str],
-) -> None:
+def test_browser_registered_start_rejects_substitution_and_private_selectors(body: dict[str, str]) -> None:
     with pytest.raises(AssertionError):
-        browser_smoke.assert_verification_request(
-            body,
-            expected_organization_id="org-1",
-            expected_issuer_did="did:web:marty-oidf.test:orgs:org-1",
-        )
+        browser_smoke.assert_verification_request(body, expected_organization_id="org-1")
 
+def test_browser_reviews_the_exact_started_verification_in_the_console(monkeypatch) -> None:
+    console = Mock()
+    monkeypatch.setattr(browser_smoke, "open_org_console", console)
+    page = Mock()
+    instance = "11345678-1234-1234-1234-123456789abc"
+    origin = "https://gateway.example"
+    issuer = "did:web:gateway.example"
+    path = "/v1/flows/verification-registrations/oidf-standard_signed_get/start"
+    started = {
+        "instance_id": instance, "presentation_policy_id": "policy-1",
+        "qr_code_data": "openid4vp://authorize?request_uri=https%3A%2F%2Fgateway.example",
+    }
+    page.evaluate.side_effect = [
+        {"status": 200, "body": [
+            {"id": "policy-1", "organization_id": "org-1", "status": "active", "name": "Age"}
+        ]},
+        [{"issuer_did": issuer, "organization_id": "org-1"}],
+        {"status": 200, "body": started},
+    ]
+    response = SimpleNamespace(
+        url=origin + path, status=201,
+        request=SimpleNamespace(method="POST", post_data_json={"organization_id": "org-1"}),
+        json=lambda: started,
+    )
+    page.expect_response.return_value = nullcontext(SimpleNamespace(value=response))
 
-class _Button:
-    def __init__(self, page: _Page, enable_after: int) -> None:
-        self.page = page
-        self.enable_after = enable_after
+    evidence = browser_smoke.exercise_verification(
+        page, origin, expected_policy_id="policy-1",
+        expected_organization_id="org-1", expected_issuer_did=issuer,
+    )
 
-    def is_enabled(self) -> bool:
-        return self.page.waits >= self.enable_after
-
-
-class _Alerts:
-    def __init__(self, page: _Page) -> None:
-        self.page = page
-
-    def all_inner_texts(self) -> list[str]:
-        return self.page.alerts
-
-
-class _Page:
-    def __init__(self, *, alerts: list[str] | None = None) -> None:
-        self.alerts = alerts or []
-        self.waits = 0
-
-    def locator(self, selector: str) -> _Alerts:
-        assert selector == "[role=alert]"
-        return _Alerts(self)
-
-    def wait_for_timeout(self, timeout_ms: int) -> None:
-        assert timeout_ms == 250
-        self.waits += 1
-
-
-def test_browser_verification_waits_for_async_did_identity_lookup() -> None:
-    page = _Page()
-
-    browser_smoke.wait_for_verification_identity(page, _Button(page, enable_after=2))
-
-    assert page.waits == 2
-
-
-def test_browser_verification_reports_real_did_identity_error() -> None:
-    page = _Page(alerts=["No active OID4VP issuer DID"])
-
-    with pytest.raises(AssertionError, match="No active OID4VP issuer DID"):
-        browser_smoke.wait_for_verification_identity(page, _Button(page, enable_after=1))
+    assert evidence == {"status": 201, "organization_id": "org-1", "issuer_did": issuer}
+    assert console.call_args_list == [call(page, origin), call(page, origin)]
+    assert page.evaluate.call_args.args[1] == {"path": path, "organizationId": "org-1"}
+    assert page.expect_response.call_args.args[0](response)
+    page.locator.assert_called_once_with(f'[data-flow-instance-id="{instance}"]')
+    page.locator.return_value.get_by_role.assert_called_once_with("button", name="Show QR code")
