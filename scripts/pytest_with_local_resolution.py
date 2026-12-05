@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import sys
+from pathlib import Path
 
 import pytest
 from local_hostname_resolution import resolve_hosts_to
@@ -20,6 +22,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("at least one --resolve-host is required")
     if not pytest_args:
         parser.error("pytest arguments are required after --")
+    # Python places the script directory on sys.path when invoked by filename.
+    # Collect the exact checked-out suite and its repository-local helpers.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     with resolve_hosts_to(args.resolve_address, set(args.resolve_host)):
         return int(pytest.main(pytest_args))
 

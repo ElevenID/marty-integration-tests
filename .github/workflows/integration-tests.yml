@@ -60,3 +60,13 @@ jobs:
             tests/oss_stack/selfhost_customer_journey.py \
             tests/oss_stack/selfhost_machine_customer_journey.py \
             --collect-only -q
+
+      - name: Collect EUDI through the release dispatcher
+        run: |
+          env -u PYTHONPATH python scripts/pytest_with_local_resolution.py \
+            --resolve-address 127.0.0.1 --resolve-host marty-oidf.test -- \
+            --collect-only -q \
+            tests/integration/gateway/test_eudi_interop.py \
+            tests/integration/gateway/test_eudi_wallet_kit.py \
+            tests/integration/gateway/test_eudi_wallet_kit_vp.py \
+            tests/integration/gateway/test_eudi_wallet_kit_dtc.py
