@@ -1,18 +1,21 @@
-# EUDI Wallet Kit Test Harness
-#
-# Multi-stage build: Gradle build → slim JRE runtime.
-# Uses the official EUDI Wallet Kit JVM libraries to exercise Marty's
-# OID4VCI/OID4VP endpoints as a real wallet would.
+# syntax=docker/dockerfile:1.7
+# Use the pinned EUDI Wallet Kit JVM libraries with the same Ubuntu release
+# and Java version in the builder and runtime images.
+FROM scratch AS gradle-distribution
+ADD --checksum=sha256:f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6 https://downloads.gradle.org/distributions/gradle-8.11.1-bin.zip /gradle.zip
 
-FROM gradle:8.11-jdk17@sha256:91d559b8d55f522de5bc6882f73bcedc4e2cc7b0a58e839a9fa0ed95811a988d AS builder
+FROM eclipse-temurin:17.0.19_10-jdk-resolute@sha256:aa054b9447593e57e12342cd3843b933470aefc00d5ca2c6fd7295b77f07e0d4 AS builder
+WORKDIR /opt
+RUN --mount=type=bind,from=gradle-distribution,source=/gradle.zip,target=/tmp/gradle.zip,readonly \
+    jar xf /tmp/gradle.zip && chmod 0755 /opt/gradle-8.11.1/bin/gradle
+ENV PATH="/opt/gradle-8.11.1/bin:$PATH"
+
 WORKDIR /build
-COPY build.gradle.kts settings.gradle.kts ./
+COPY build.gradle.kts settings.gradle.kts gradle.lockfile ./
 COPY gradle/ gradle/
-COPY gradle.lockfile ./
-# Download dependencies first (layer caching)
-RUN gradle dependencies --no-daemon
 COPY src/ src/
-RUN gradle installDist --no-daemon
+RUN --mount=type=cache,id=marty-eudi-gradle-8.11.1,target=/root/.gradle,sharing=locked \
+    gradle installDist --no-daemon
 
 FROM eclipse-temurin:17-jre@sha256:92999aea37688157a53a40bfcb187c30f317422e028045fd5fc5c548fde9e626
 WORKDIR /app
