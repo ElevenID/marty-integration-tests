@@ -185,13 +185,31 @@ jobs:
       - name: Verify and pull attested stack images
         env:
           GH_TOKEN: ${{ github.token }}
+          OFFICIAL_LANE: ${{ matrix.lane }}
         shell: bash
         run: |
+          set -euo pipefail
+          stack_images="$(jq -er '.images[] | [.repository, .reference] | @tsv' work/stack/stack-metadata.json)"
+
+          # Compose uses this per-attempt tag when no service image is specified.
+          # The build has no stack inputs and can run while we verify the stack.
+          if [[ "$OFFICIAL_LANE" == eudi ]]; then
+            env -u GH_TOKEN timeout --kill-after=5s 240s docker build --platform linux/amd64 \
+              --tag "eudi-reference-${OFFICIAL_SUITE_RUN_ID}-eudi-wallet-kit" services/eudi-wallet-harness &
+            wallet_build_pid=$!
+            trap 'kill "$wallet_build_pid" 2>/dev/null || true; wait "$wallet_build_pid" 2>/dev/null || true' EXIT
+          fi
+
           while IFS=$'\t' read -r repository reference; do
             gh attestation verify "oci://$reference" --repo "$repository"
             docker pull "$reference"
-          done < <(jq -r '.images[] | [.repository, .reference] | @tsv' work/stack/stack-metadata.json)
+          done <<< "$stack_images"
           python scripts/render_stack_env.py --manifest work/stack/stack-manifest.json --output work/stack/.env.stack --allow-historical-three-image
+
+          if [[ "$OFFICIAL_LANE" == eudi ]]; then
+            wait "$wallet_build_pid"
+            trap - EXIT
+          fi
 
       - name: Resolve application checkout by repository ID
         id: application-checkout

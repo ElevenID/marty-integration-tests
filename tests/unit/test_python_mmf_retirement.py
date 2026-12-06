@@ -13,7 +13,6 @@ SOURCE_ROOTS = (
     ROOT / "tools",
 )
 ROOT_INPUTS = (
-    ROOT / "Dockerfile.integration-tests",
     ROOT / "docker-compose.yml",
     ROOT / "docker-compose.rust-revocation.yml",
     ROOT / "pyproject.toml",
