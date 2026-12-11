@@ -25,7 +25,12 @@ from typing import Any
 import httpx
 
 sys.path.insert(0, str(Path(__file__).parent))
-from docker_context import CONTEXT_ENV, docker_command, docker_endpoint_is_local
+from docker_context import (
+    CONTEXT_ENV,
+    DOCKER_HUB_TOKEN_UNAVAILABLE,
+    docker_command,
+    docker_endpoint_is_local,
+)
 from eudi_test_material import (
     EUDI_KEYSTORE_FILE,
     ROOT_CA_FILE,
@@ -377,10 +382,8 @@ def configure_project_environment(environment: dict[str, str], projects: dict[st
 
 
 REGISTRY_RETRY_DELAYS = (15, 45)
-REGISTRY_ACQUISITION_FAILURE = re.compile(
-    r"failed to fetch oauth token[^\n]*https://auth\.docker\.io/token[^\n]*"
-    r"\b(?:500|502|503|504)\b"
-    r"|^Conformance stack error: Pinned Envoy image is unavailable after three acquisition attempts$",
+PINNED_ENVOY_UNAVAILABLE = re.compile(
+    r"^Conformance stack error: Pinned Envoy image is unavailable after three acquisition attempts$",
     re.MULTILINE,
 )
 
@@ -417,7 +420,10 @@ def run(command: list[str], environment: dict[str, str], *, native_attestation: 
             print(result.stderr, end="", file=sys.stderr, flush=True)
         if (
             not result.returncode or delay is None or initial is None
-            or not REGISTRY_ACQUISITION_FAILURE.search(result.stderr)
+            or not (
+                DOCKER_HUB_TOKEN_UNAVAILABLE.search(result.stderr)
+                or PINNED_ENVOY_UNAVAILABLE.search(result.stderr)
+            )
             or project_container_state(retry_project, docker_env) != initial
         ):
             return result.returncode

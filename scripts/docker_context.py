@@ -24,6 +24,12 @@ NETWORK_BIND_OVERRIDE_ENV = "MARTY_CONFORMANCE_ALLOW_NETWORK_BINDS"
 PROJECT = re.compile(r"^[a-z0-9][a-z0-9_-]{1,62}$")
 
 
+DOCKER_HUB_TOKEN_UNAVAILABLE = re.compile(
+    r"failed to fetch oauth token[^\n]*https://auth\.docker\.io/token[^\n]*"
+    r"\b(?:500|502|503|504)\b"
+)
+
+
 def docker_command(arguments: Sequence[str]) -> list[str]:
     """Build a Docker command for the selected context, or the current one."""
     command = ["docker"]
