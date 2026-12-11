@@ -5,20 +5,22 @@ import sys
 import time
 from pathlib import Path
 
-from docker_context import docker_command
+from docker_context import DOCKER_HUB_TOKEN_UNAVAILABLE, docker_command
 
 
 def main() -> int:
     overlay = Path(__file__).resolve().parents[1] / "conformance" / "oidf-runner-prebuilt.compose.yml"
     command = docker_command(["compose", "--file", str(overlay), "pull", "--policy", "missing"])
-    for attempt in range(1, 4):
+    for delay in (15, 45, None):
         result = subprocess.run(command, stderr=subprocess.PIPE, text=True, check=False)
         if result.returncode == 0:
             return 0
         print(result.stderr, file=sys.stderr)
-        if attempt == 3 or "TLS handshake timeout" not in result.stderr:
+        if delay is None or not (
+            "TLS handshake timeout" in result.stderr or DOCKER_HUB_TOKEN_UNAVAILABLE.search(result.stderr)
+        ):
             break
-        time.sleep(2 * attempt)
+        time.sleep(delay)
     return result.returncode
 
 
