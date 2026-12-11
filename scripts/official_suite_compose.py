@@ -376,11 +376,53 @@ def configure_project_environment(environment: dict[str, str], projects: dict[st
     )
 
 
-def run(command: list[str], environment: dict[str, str], *, native_attestation: bool = False) -> int:
+REGISTRY_RETRY_DELAYS = (15, 45)
+REGISTRY_ACQUISITION_FAILURE = re.compile(
+    r"failed to fetch oauth token[^\n]*https://auth\.docker\.io/token[^\n]*"
+    r"\b(?:500|502|503|504)\b"
+    r"|^Conformance stack error: Pinned Envoy image is unavailable after three acquisition attempts$",
+    re.MULTILINE,
+)
+
+
+def project_container_state(project: str, environment: dict[str, str]) -> tuple[str, ...] | None:
+    try:
+        result = subprocess.run(
+            docker_command([
+                "ps", "--all", "--no-trunc",
+                "--filter", f"label=com.docker.compose.project={project}",
+                "--format", "{{.ID}} {{.State}}",
+            ]),
+            env=environment, capture_output=True, text=True, check=False, timeout=15,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode:
+        return None
+    return tuple(sorted(result.stdout.splitlines()))
+
+
+def run(command: list[str], environment: dict[str, str], *, native_attestation: bool = False,
+        retry_project: str | None = None) -> int:
     print("+", subprocess.list2cmdline(command), flush=True)
-    return subprocess.run(command, check=False, env=subprocess_environment(
-        environment, native_attestation=native_attestation,
-    )).returncode
+    child_env = subprocess_environment(environment, native_attestation=native_attestation)
+    if retry_project is None:
+        return subprocess.run(command, check=False, env=child_env).returncode
+
+    docker_env = subprocess_environment(environment)
+    initial = project_container_state(retry_project, docker_env)
+    for delay in (*REGISTRY_RETRY_DELAYS, None):
+        result = subprocess.run(command, check=False, env=child_env, stderr=subprocess.PIPE, text=True)
+        if result.stderr:
+            print(result.stderr, end="", file=sys.stderr, flush=True)
+        if (
+            not result.returncode or delay is None or initial is None
+            or not REGISTRY_ACQUISITION_FAILURE.search(result.stderr)
+            or project_container_state(retry_project, docker_env) != initial
+        ):
+            return result.returncode
+        print(f"Retrying released stack image acquisition in {delay} seconds.", flush=True)
+        time.sleep(delay)
 
 
 def diagnose_released_native_model(args: argparse.Namespace, project: str,
@@ -738,6 +780,13 @@ def execute(args: argparse.Namespace) -> int:
                 first_failure = result
         return first_failure
 
+    # Retry only the local released launcher, before running any suite command.
+    released_startup = local_docker and getattr(args, "stack_manifest", None) is not None
+    startup_options = (
+        {"retry_project": projects["marty"]}
+        if released_startup and not environment.get("MARTY_LOCAL_NATIVE_FUNCTIONAL_BINDING", "").strip()
+        else {}
+    )
     started: list[str] = []
     up_entries = selected
     if args.oidf and environment.get("MARTY_LOCAL_NATIVE_FUNCTIONAL_BINDING", "").strip():
@@ -757,7 +806,7 @@ def execute(args: argparse.Namespace) -> int:
         # Marty private key material never leaves the signing service/KMS path.
         started.append("marty")
         result = run(marty_command(args, projects, "up", include_haip=False), environment,
-                     native_attestation=True)
+                     native_attestation=True, **startup_options)
         if result:
             if not args.retain_on_up_failure:
                 stop_started(
@@ -783,7 +832,7 @@ def execute(args: argparse.Namespace) -> int:
         result = run(
             marty_command(args, projects, "up", include_haip=True, resume=True),
             environment,
-            native_attestation=True,
+            native_attestation=True, **startup_options,
         )
         if result:
             if not args.retain_on_up_failure:
@@ -794,7 +843,8 @@ def execute(args: argparse.Namespace) -> int:
     for name, command in up_entries:
         # Include a partially created project in cleanup if its up command fails.
         started.append(name)
-        result = run(command(), environment, native_attestation=name == "marty")
+        result = run(command(), environment, native_attestation=name == "marty",
+                     **(startup_options if name == "marty" else {}))
         if result:
             if name == "marty":
                 diagnose_released_native_model(args, projects["marty"], environment)
