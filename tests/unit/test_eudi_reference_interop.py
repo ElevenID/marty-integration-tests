@@ -45,8 +45,12 @@ def test_eudi_reference_components_are_immutable_and_complete() -> None:
     }
     assert all(value["maven_coordinate"].endswith(value["version"]) for value in libraries.values())
     build = manifest["components"]["wallet_kit"]["build"]
-    assert "@sha256:" in build["builder_image"]
-    assert "@sha256:" in build["runtime_image"]
+    dockerfile = (ROOT / "services" / "eudi-wallet-harness" / "Dockerfile").read_text(encoding="utf-8")
+    docker_images = [line.split()[1] for line in dockerfile.splitlines() if line.startswith("FROM ")]
+    for key in ("builder_image", "runtime_image"):
+        image = build[key].removeprefix("docker.io/library/")
+        assert "-resolute@sha256:" in image
+        assert image in docker_images
     assert "@sha256:" in build["public_url_bridge_image"]
     gradle = (ROOT / "services" / "eudi-wallet-harness" / "build.gradle.kts").read_text(encoding="utf-8")
     lock = (ROOT / "services" / "eudi-wallet-harness" / "gradle.lockfile").read_text(encoding="utf-8")

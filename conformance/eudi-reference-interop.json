@@ -12,8 +12,8 @@
       "implementation": "ElevenID HTTP test facade over official EUDI JVM libraries",
       "build": {
         "dockerfile": "services/eudi-wallet-harness/Dockerfile",
-        "builder_image": "docker.io/library/gradle:8.11-jdk17@sha256:91d559b8d55f522de5bc6882f73bcedc4e2cc7b0a58e839a9fa0ed95811a988d",
-        "runtime_image": "docker.io/library/eclipse-temurin:17-jre@sha256:92999aea37688157a53a40bfcb187c30f317422e028045fd5fc5c548fde9e626",
+        "builder_image": "docker.io/library/eclipse-temurin:17.0.19_10-jdk-resolute@sha256:aa054b9447593e57e12342cd3843b933470aefc00d5ca2c6fd7295b77f07e0d4",
+        "runtime_image": "docker.io/library/eclipse-temurin:17.0.19_10-jre-resolute@sha256:0ebe2eb7659db4272e7657142d6fc63f76754f3075ed0081c941705e0d069ae6",
         "public_url_bridge_image": "docker.io/alpine/socat:1.8.0.3@sha256:a26f4bcee25ad4a4096ce91e596c0a2fffcbb51f7fd198dd87a5c86eae66f0e1",
         "dependency_lock": "services/eudi-wallet-harness/gradle.lockfile",
         "dependency_verification": "services/eudi-wallet-harness/gradle/verification-metadata.xml"

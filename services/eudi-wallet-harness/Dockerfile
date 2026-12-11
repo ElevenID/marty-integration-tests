@@ -17,7 +17,7 @@ COPY src/ src/
 RUN --mount=type=cache,id=marty-eudi-gradle-8.11.1,target=/root/.gradle,sharing=locked \
     gradle installDist --no-daemon
 
-FROM eclipse-temurin:17-jre@sha256:92999aea37688157a53a40bfcb187c30f317422e028045fd5fc5c548fde9e626
+FROM eclipse-temurin:17.0.19_10-jre-resolute@sha256:0ebe2eb7659db4272e7657142d6fc63f76754f3075ed0081c941705e0d069ae6
 WORKDIR /app
 COPY --from=builder /build/build/install/eudi-wallet-harness/ ./
 
