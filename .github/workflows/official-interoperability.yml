@@ -325,7 +325,7 @@ jobs:
 
       - name: Install pinned published-operator signature verifier
         if: inputs.candidate_artifact == ''
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
         with:
           cosign-release: 'v3.1.4'
 
@@ -352,7 +352,7 @@ jobs:
 
       - name: Set up Node 24 for W3C suite
         if: matrix.lane == 'w3c-v2'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: "24"
 
