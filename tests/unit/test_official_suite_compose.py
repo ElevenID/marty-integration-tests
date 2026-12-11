@@ -918,3 +918,48 @@ def test_down_always_runs_eudi_oidf_then_marty(tmp_path: Path, monkeypatch: pyte
         ("oidf", "down"),
         ("marty", "down"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("error", "project_changed", "expected_calls"),
+    [
+        (
+            "Error response from daemon: failed to fetch oauth token: unexpected status from "
+            "POST request to https://auth.docker.io/token: 504 Gateway Timeout",
+            False,
+            3,
+        ),
+        (
+            "Error response from daemon: failed to fetch oauth token: unexpected status from "
+            "POST request to https://auth.docker.io/token: 500 Internal Server Error",
+            True,
+            1,
+        ),
+        (
+            "failed to fetch oauth token: https://auth.docker.io/token: 401 Unauthorized",
+            False,
+            1,
+        ),
+        ("Conformance stack error: Pinned Envoy image is unavailable after three acquisition attempts", False, 3),
+        ("Gateway readiness failed", False, 1),
+    ],
+)
+def test_released_startup_only_retries_registry_acquisition(
+    monkeypatch: pytest.MonkeyPatch, error: str, project_changed: bool, expected_calls: int,
+) -> None:
+    calls = []
+    delays = []
+    snapshots = [("openbao running",), ("created container",) if project_changed else ("openbao running",)]
+    monkeypatch.setattr(lifecycle, "project_container_state", lambda *_: snapshots.pop(0) if len(snapshots) > 1 else snapshots[0])
+    monkeypatch.setattr(lifecycle.time, "sleep", delays.append)
+
+    def start(command, **_kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0 if len(calls) == 3 else 43, stderr=error)
+
+    monkeypatch.setattr(lifecycle.subprocess, "run", start)
+    command = ["python", "conformance_stack.py", "up"]
+    result = lifecycle.run(command, {}, native_attestation=True, retry_project="marty-conformance-fixture")
+    assert calls == [command] * expected_calls
+    assert delays == ([15, 45] if expected_calls == 3 else [])
+    assert result == (0 if expected_calls == 3 else 43)
