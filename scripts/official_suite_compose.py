@@ -3,8 +3,8 @@
 
 Marty, the OIDF runner, and the EUDI reference services remain independent
 Compose projects. They share only Marty's project-scoped TLS bridge. Every
-child command uses the same Docker context, and teardown always runs in the
-reverse order in which projects were started.
+child command uses the same Docker context. Teardown removes the reference
+projects before Marty so their forwarding sidecars detach from its bridge.
 """
 
 from __future__ import annotations
@@ -700,6 +700,7 @@ def oidf_command(args: argparse.Namespace, projects: dict[str, str], action: str
 def eudi_command(projects: dict[str, str], action: str) -> list[str]:
     compose_args = {
         "up": ["up", "--detach", "--wait"],
+        "prepare-verifier": ["prepare-verifier"],
         "down": ["down", "--volumes", "--remove-orphans"],
         "ps": ["ps"],
         "logs": ["logs", "--no-color"],
@@ -750,9 +751,11 @@ def stop_started(
             "down",
             include_haip=marty_include_haip,
         )
-    for name in reversed(names):
+    for name, command in down.items():
+        if name not in names:
+            continue
         try:
-            run(down[name](), environment)
+            run(command(), environment)
         except (OSError, ValueError) as exc:
             print(f"cleanup for {name} failed: {exc}", file=sys.stderr)
 
@@ -811,6 +814,22 @@ def execute(args: argparse.Namespace) -> int:
         else {}
     )
     started: list[str] = []
+    try:
+        return start_projects(args, projects, environment, selected, startup_options, started)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        if started and not args.retain_on_up_failure:
+            stop_started(started, args, projects, environment)
+        raise
+
+
+def start_projects(
+    args: argparse.Namespace,
+    projects: dict[str, str],
+    environment: dict[str, str],
+    selected: list[tuple[str, Callable[[], list[str]]]],
+    startup_options: dict[str, str],
+    started: list[str],
+) -> int:
     up_entries = selected
     if args.oidf and environment.get("MARTY_LOCAL_NATIVE_FUNCTIONAL_BINDING", "").strip():
         # Check the independent official runner images before Marty creates a project.
@@ -823,6 +842,18 @@ def execute(args: argparse.Namespace) -> int:
             args.haip_material,
             require_request_object_trust=args.eudi,
         )
+    source_override = environment.get("MARTY_CONFORMANCE_SOURCE_MIGRATION_BINARY", "").strip()
+    if args.eudi and startup_options and not args.local_build and not source_override:
+        # The verifier and its TLS endpoint use only the reference project's
+        # private network. Start them before native Marty startup. The bridge,
+        # wallet and final public readiness checks stay on the normal path.
+        started.append("eudi")
+        result = run(eudi_command(projects, "prepare-verifier"), environment)
+        if result:
+            emit_eudi_startup_diagnostic(projects["eudi"], environment)
+            if not args.retain_on_up_failure:
+                stop_started(started, args, projects, environment)
+            return result
     if args.haip and not externally_certified:
         # Start migrations, KMS, gateway, and the issuer-profile registry before
         # asking the disposable test CA to certify the profile's public DID key.
@@ -840,21 +871,10 @@ def execute(args: argparse.Namespace) -> int:
                     marty_include_haip=False,
                 )
             return result
-        try:
-            stage_haip_profile_certificate(args, projects, environment)
-            activation = haip_activation_command(
-                args, projects, environment, released_local_startup=bool(startup_options),
-            )
-        except (OSError, ValueError, subprocess.SubprocessError):
-            if not args.retain_on_up_failure:
-                stop_started(
-                    started,
-                    args,
-                    projects,
-                    environment,
-                    marty_include_haip=False,
-                )
-            raise
+        stage_haip_profile_certificate(args, projects, environment)
+        activation = haip_activation_command(
+            args, projects, environment, released_local_startup=bool(startup_options),
+        )
         result = run(
             activation, environment, native_attestation=True,
             **({} if "--activate-haip" in activation else startup_options),
@@ -867,7 +887,8 @@ def execute(args: argparse.Namespace) -> int:
 
     for name, command in up_entries:
         # Include a partially created project in cleanup if its up command fails.
-        started.append(name)
+        if name not in started:
+            started.append(name)
         result = run(command(), environment, native_attestation=name == "marty",
                      **(startup_options if name == "marty" else {}))
         if result:
@@ -879,12 +900,7 @@ def execute(args: argparse.Namespace) -> int:
                 stop_started(started, args, projects, environment)
             return result
         if name == "eudi":
-            try:
-                wait_for_eudi_readiness(environment)
-            except ValueError:
-                if not args.retain_on_up_failure:
-                    stop_started(started, args, projects, environment)
-                raise
+            wait_for_eudi_readiness(environment)
     return 0
 
 

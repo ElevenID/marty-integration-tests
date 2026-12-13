@@ -40,7 +40,7 @@ def component(command: list[str]) -> str:
 
 
 def action(command: list[str]) -> str:
-    for value in ("up", "down", "ps", "logs"):
+    for value in ("prepare-verifier", "up", "down", "ps", "logs"):
         if value in command:
             return value
     raise AssertionError(f"no Compose action in {command}")
@@ -994,3 +994,40 @@ def test_initial_haip_activation_uses_the_exact_released_launcher_capability(
     result = lifecycle.haip_activation_command(args, {}, environment, released_local_startup=released)
     assert calls == ([launcher[:2] + ["--help"]] if probe else [])
     assert result == (launcher[:-1] + ["--activate-haip", "up"] if scoped else launcher)
+
+@pytest.mark.parametrize("marty_result,source_override", [(0, False), (17, False), ("error", False), (0, True)])
+def test_released_eudi_starts_private_verifier_first_and_cleans_up_on_failure(
+    tmp_path, monkeypatch, marty_result, source_override,
+):
+    calls = []
+    environment = {"MARTY_CONFORMANCE_SOURCE_MIGRATION_BINARY": "/fixture/bin"} if source_override else {}
+    monkeypatch.setattr(lifecycle, "child_environment", lambda **_kwargs: environment.copy())
+    monkeypatch.setattr(lifecycle, "docker_endpoint_is_local", lambda *_args: True)
+    monkeypatch.setattr(lifecycle, "diagnose_released_native_model", lambda *_args: None)
+    monkeypatch.setattr(lifecycle, "wait_for_eudi_readiness", lambda _env: calls.append(("eudi", "ready")))
+
+    def fake_run(command, _environment, **options):
+        call = component(command), action(command)
+        calls.append(call)
+        if call == ("marty", "up"):
+            assert options["native_attestation"] is True
+            if marty_result == "error":
+                raise OSError("fixture failure")
+            return marty_result
+        return 0
+
+    monkeypatch.setattr(lifecycle, "run", fake_run)
+    args = [
+        "up", "--eudi", "--run-id", "eudi-prewarm", "--marty-ui", str(marty_checkout(tmp_path)),
+        "--stack-manifest", str(tmp_path / "manifest.json"), "--release-ui-revision", "a" * 40,
+    ]
+    if marty_result == "error":
+        with pytest.raises(OSError, match="fixture failure"):
+            lifecycle.main(args)
+    else:
+        assert lifecycle.main(args) == marty_result
+    expected = [] if source_override else [("eudi", "prepare-verifier")]
+    expected.append(("marty", "up"))
+    expected.extend([("eudi", "down"), ("marty", "down")] if marty_result else
+                    [("eudi", "up"), ("eudi", "ready")])
+    assert calls == expected
