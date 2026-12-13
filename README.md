@@ -24,33 +24,49 @@ adapter at the source revision associated with the stack under test.
 
 Billing, Square, subscription plans, and product-catalog tests live in the private commerce overlay and are intentionally excluded.
 
-## Prerequisites
+## Fast developer checks
 
-- Docker with Compose v2
-- Python 3.11+
-- An attested `marty.stack/v1` manifest from a `marty-ui` release
-- Optional: the published `@elevenid/marty-cli` package for CLI scenarios
-
-## Run the public stack
-
-Download `stack-manifest.json` and its signature bundle from a Marty stack
-release. The [pinned stack release][pinned-release] includes both files.
-After verifying the manifest, run:
+CI uses Ubuntu 26.04 on AMD64. With Python 3.11 or newer in a virtual environment,
+run the unit suite without starting Docker or a live identity provider.
 
 ```bash
-pip install -e ".[dev]"
-make start STACK_MANIFEST=/path/to/stack-manifest.json
-pytest tests/integration/ -v
+python -m pip install -e ".[dev]"
+pytest -n 2 --dist=worksteal tests/unit/ -q
+```
+
+## Smoke-test the signed public stack
+
+Use the Python environment above. Install Docker with Compose v2, GNU Make,
+and an authenticated GitHub CLI. The default pin points to the [published Marty stack][pinned-release].
+Verify and stage its exact manifest, then let Compose acquire the pinned images
+used by the smoke stack.
+
+```bash
+python scripts/official_stack_release.py materialize \
+  --pin conformance/stack-under-test.json \
+  --output-dir work/pinned-stack \
+  --metadata-output work/pinned-stack/stack-metadata.json
+export COMPOSE_PROJECT_NAME=marty-gateway-smoke
+make start STACK_MANIFEST=work/pinned-stack/stack-manifest.json
+pytest tests/oss_stack/test_public_stack.py -q
 make stop
 ```
 
-`scripts/render_stack_env.py` rejects commerce markers, mutable image tags, missing digests, duplicate image roles, and unsupported manifest schemas. Current stacks require the UI, services, migrations, and OpenBao DIDComm image digests. The generated `.env.stack` contains digest-pinned GHCR and base-image references and is never committed.
+The smoke file checks Gateway health, public service health, OpenID4VCI issuer
+and authorization-server metadata, the UI response, and the public OpenAPI
+route boundary. The default Gateway address is `http://127.0.0.1:28000`.
 
-`make start` combines the public Compose model with the required Rust service
-wiring. Issuance runtime and migrations use the same signed services digest;
-the renderer rejects a retired Credentials issuance image. Evidence runs
-retain the attested manifest, resolved image digests, Compose configuration,
-test output, and service logs.
+The manifest binds the UI, Services, Migrations, OpenBao DIDComm, and Keycloak
+images by digest. The smoke stack uses the discovery-only OIDC fixture described
+below. Issuance and its own migration service use the Services image.
+The separate stack-wide migration service uses the Migrations image.
+`make start` renders `.env.stack` from the verified manifest and waits for
+Compose health. The renderer checks the schema and digest-only image references.
+The release helper performs cryptographic verification.
+
+See the [signed harness releases](https://github.com/ElevenID/marty-integration-tests/releases)
+and the conformance section below for the seven official interoperability lanes
+and their evidence.
 
 ## UI contracts
 
