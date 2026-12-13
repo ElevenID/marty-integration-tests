@@ -4,8 +4,8 @@
 Only the pinned public-port forwarding sidecar joins Marty's project-scoped
 TLS bridge. Official wallet-facing services remain on a private network and
 use the exact public hostname and port. This helper validates that the bridge
-already exists instead of using ``docker network connect`` or silently
-creating a network with the same name.
+already exists for commands that attach the forwarding sidecar. Starting the
+private verifier and cleaning up a local project do not require that bridge.
 """
 
 from __future__ import annotations
@@ -64,7 +64,12 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("pass a docker compose command, for example: -- up --detach")
     if not COMPOSE.is_file():
         raise SystemExit(f"EUDI reference Compose file is missing: {COMPOSE}")
+    prepare_verifier = args.arguments == ["prepare-verifier"]
     local_docker = docker_endpoint_is_local()
+    if prepare_verifier and not local_docker:
+        raise SystemExit("private verifier preparation requires local Docker")
+    if prepare_verifier:
+        args.arguments = ["up", "--detach", "eudi-verifier-tls"]
     if not local_docker:
         if os.environ.get("EUDI_TEST_MATERIAL_MODE") == "generated":
             raise SystemExit(
@@ -75,7 +80,10 @@ def main(argv: list[str] | None = None) -> int:
             remote_absolute(os.environ.get(name, ""), name)
 
     bridge = f"{args.marty_project}_oidf-runner"
-    if subprocess.run(docker_command(["network", "inspect", bridge]), check=False).returncode:
+    local_teardown = local_docker and args.arguments[0] == "down"
+    if not prepare_verifier and not local_teardown and subprocess.run(
+        docker_command(["network", "inspect", bridge]), check=False,
+    ).returncode:
         raise SystemExit(f"Marty TLS bridge does not exist: {bridge}")
     environment = os.environ.copy()
     environment["OIDF_MARTY_BRIDGE_NETWORK"] = bridge

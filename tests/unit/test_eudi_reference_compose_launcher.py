@@ -94,3 +94,27 @@ def test_launcher_requires_explicit_roots_for_remote_external_mode(monkeypatch: 
 
     with pytest.raises(SystemExit, match="EUDI_CONFORMANCE_CONFIG_ROOT"):
         launcher.main(["--marty-project", "marty-conformance-run1", "--", "ps"])
+
+@pytest.mark.parametrize("operation", ["prepare-verifier", "down"])
+def test_private_startup_and_local_cleanup_do_not_require_marty_bridge(monkeypatch, operation):
+    calls = []
+    monkeypatch.setattr(launcher, "docker_endpoint_is_local", lambda: True)
+    monkeypatch.setattr(launcher, "docker_command", lambda arguments: ["docker", *arguments])
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(launcher.subprocess, "run", fake_run)
+    assert launcher.main(["--marty-project", "marty-conformance-run1", "--", operation]) == 0
+    assert len(calls) == 1 and calls[0][1] == "compose"
+    if operation == "prepare-verifier":
+        assert calls[0][-3:] == ["up", "--detach", "eudi-verifier-tls"]
+    else:
+        assert calls[0][-1:] == ["down"]
+
+
+def test_remote_verifier_preparation_is_refused(monkeypatch):
+    monkeypatch.setattr(launcher, "docker_endpoint_is_local", lambda: False)
+    with pytest.raises(SystemExit, match="requires local Docker"):
+        launcher.main(["--marty-project", "marty-conformance-run1", "--", "prepare-verifier"])
