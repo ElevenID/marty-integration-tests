@@ -221,7 +221,7 @@ jobs:
           path: .
           format: spdx-json
           output-file: release-assets/marty-integration-tests.spdx.json
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532
       - name: Sign and checksum release artifacts
         shell: bash
         run: |
