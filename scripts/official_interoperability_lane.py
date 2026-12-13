@@ -1409,16 +1409,27 @@ def refresh_request_signing_certificate(
     certificate_environment = load_verifier_environment(args.haip_material)
     refresh_environment = {**environment, **certificate_environment}
     launcher = args.marty_ui.resolve() / "scripts" / "conformance_stack.py"
+    released = released_native_stack_args(args)
     command = [
         sys.executable,
         str(launcher),
         "--project",
         f"marty-conformance-{args.run_id}",
         "--haip",
-        *released_native_stack_args(args),
+        *released,
         "--resume",
-        "up",
     ]
+    if released and not any(refresh_environment.get(key, "").strip() for key in (
+        "MARTY_LOCAL_NATIVE_FUNCTIONAL_BINDING", "MARTY_CONFORMANCE_SOURCE_MIGRATION_BINARY",
+    )):
+        help_result = subprocess.run(
+            [sys.executable, str(launcher), "--help"],
+            env=subprocess_environment(refresh_environment),
+            capture_output=True, text=True, check=True, timeout=15,
+        )
+        if re.search(r"^\s*--refresh-haip-certificate(?:\s|$)", help_result.stdout, re.MULTILINE):
+            command.append("--refresh-haip-certificate")
+    command.append("up")
     if run(command, refresh_environment, native_attestation=True):
         raise RuntimeError("released Marty stack could not adopt the disposable request-signing certificate")
     wait_for_lane_gateway(args, refresh_environment)
