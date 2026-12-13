@@ -2,9 +2,9 @@
   "schema": "elevenid.official-stack-pin/v1",
   "state": "ready",
   "repository": "ElevenID/marty-ui",
-  "release_tag": "v1.1.274",
+  "release_tag": "v1.1.304",
   "manifest_asset": "stack-manifest.json",
-  "manifest_sha256": "sha256:9044ab6a4cb139a6c36de69ecb3f66287859e4ca1fec2b21b8849dab477d004d",
-  "marty_commit": "3ff1328d163f2dca38e369f17bda77b6334808eb",
-  "marty_checkout_commit": "3ff1328d163f2dca38e369f17bda77b6334808eb"
+  "manifest_sha256": "sha256:ebe8d44183706abf89916a3bc4b683a34de2ab5cf0e6bb00d429d299fad79182",
+  "marty_commit": "698ca3646d6c2b305b11cc396dc28a57f56b58ed",
+  "marty_checkout_commit": "698ca3646d6c2b305b11cc396dc28a57f56b58ed"
 }

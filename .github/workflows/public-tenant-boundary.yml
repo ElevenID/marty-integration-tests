@@ -154,7 +154,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: ${{ steps.application-checkout.outputs.repository }}
-          ref: 3ff1328d163f2dca38e369f17bda77b6334808eb
+          ref: 698ca3646d6c2b305b11cc396dc28a57f56b58ed
           path: work/marty-ui
           persist-credentials: false
 

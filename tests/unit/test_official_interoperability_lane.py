@@ -1968,8 +1968,20 @@ def test_w3c_lane_diagnoses_fixture_bootstrap_failure(
 def test_published_control_api_requires_exact_signed_stack_identity() -> None:
     from scripts.official_verification_api import uses_published_verification_control
 
-    metadata = json.loads((lane.ROOT / "conformance" / "stack-under-test.json").read_text())
+    metadata = {
+        "qualification_context": "PUBLISHED_RELEASE",
+        "published_release": True,
+        "repository": "ElevenID/marty-ui",
+        "release_tag": "v1.1.274",
+        "marty_commit": "3ff1328d163f2dca38e369f17bda77b6334808eb",
+        "manifest_sha256": "sha256:9044ab6a4cb139a6c36de69ecb3f66287859e4ca1fec2b21b8849dab477d004d",
+    }
     assert uses_published_verification_control(metadata)
+    current = json.loads((lane.ROOT / "conformance" / "stack-under-test.json").read_text())
+    assert not uses_published_verification_control(current | {
+        "qualification_context": "PUBLISHED_RELEASE",
+        "published_release": True,
+    })
     for replacement in (
         {"repository": "ElevenID/fork"},
         {"release_tag": "v1.1.275"},
