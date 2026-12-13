@@ -589,6 +589,23 @@ def marty_command(
     return command
 
 
+def haip_activation_command(
+    args: argparse.Namespace, projects: dict[str, str], environment: dict[str, str],
+    *, released_local_startup: bool,
+) -> list[str]:
+    command = marty_command(args, projects, "up", include_haip=True, resume=True)
+    if (not released_local_startup or args.local_build
+            or environment.get("MARTY_CONFORMANCE_SOURCE_MIGRATION_BINARY", "").strip()):
+        return command
+    help_result = subprocess.run(
+        [*command[:2], "--help"], env=subprocess_environment(environment),
+        capture_output=True, text=True, check=True, timeout=15,
+    )
+    if re.search(r"^\s*--activate-haip(?:\s|$)", help_result.stdout, re.MULTILINE):
+        command.insert(-1, "--activate-haip")
+    return command
+
+
 def resolve_issuer_did_identity(
     args: argparse.Namespace,
     projects: dict[str, str],
@@ -825,7 +842,10 @@ def execute(args: argparse.Namespace) -> int:
             return result
         try:
             stage_haip_profile_certificate(args, projects, environment)
-        except (OSError, ValueError):
+            activation = haip_activation_command(
+                args, projects, environment, released_local_startup=bool(startup_options),
+            )
+        except (OSError, ValueError, subprocess.SubprocessError):
             if not args.retain_on_up_failure:
                 stop_started(
                     started,
@@ -836,9 +856,8 @@ def execute(args: argparse.Namespace) -> int:
                 )
             raise
         result = run(
-            marty_command(args, projects, "up", include_haip=True, resume=True),
-            environment,
-            native_attestation=True, **startup_options,
+            activation, environment, native_attestation=True,
+            **({} if "--activate-haip" in activation else startup_options),
         )
         if result:
             if not args.retain_on_up_failure:

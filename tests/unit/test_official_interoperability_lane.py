@@ -1898,6 +1898,64 @@ def test_eudi_lane_starts_marty_haip_without_the_oidf_runner(
     ]
 
 
+@pytest.mark.parametrize(
+    ("help_text", "local_binding", "expected", "refresh_result"),
+    [
+        ("  --refresh-haip-certificate  Refresh only Flow", "", True, 0),
+        ("  --refresh-haip-certificate  Refresh only Flow", "", True, 1),
+        ("  --resume  Resume current project", "", False, 0),
+        ("  --refresh-haip-certificate  Refresh only Flow", "/local-binding.json", False, 0),
+    ],
+)
+def test_certificate_refresh_uses_supported_exact_launcher(
+    tmp_path, monkeypatch, help_text, local_binding, expected, refresh_result,
+):
+    monkeypatch.setattr(lane, "issue_verifier_certificate", lambda *_a, **_kw: {
+        "certificate_sha256": "sha256:certificate", "dns_names": ["marty.example"],
+    })
+    monkeypatch.setattr(lane, "load_verifier_environment", lambda *_a: {
+        "VERIFIER_X509_CERT_PEM": "public-certificate",
+    })
+    help_calls = []
+    launches = []
+    readiness = []
+
+    def inspect_help(command, **kwargs):
+        help_calls.append(command)
+        assert command[-1] == "--help"
+        assert "GH_TOKEN" not in kwargs["env"]
+        return SimpleNamespace(stdout=help_text)
+
+    def run(command, environment, *, native_attestation):
+        launches.append(command)
+        assert native_attestation is True
+        assert environment["VERIFIER_X509_CERT_PEM"] == "public-certificate"
+        return refresh_result
+
+    monkeypatch.setattr(lane.subprocess, "run", inspect_help)
+    monkeypatch.setattr(lane, "run", run)
+    monkeypatch.setattr(lane, "wait_for_lane_gateway", lambda *_a: readiness.append(True))
+    args = SimpleNamespace(
+        marty_ui=tmp_path, haip_material=tmp_path, stack_manifest=tmp_path / "stack-manifest.json",
+        release_ui_revision="d" * 40, run_id="rotate-haip",
+    )
+    environment = {
+        "OIDF_MARTY_GATEWAY_URL": "https://marty.example",
+        "GH_TOKEN": "not-for-help",
+        "MARTY_LOCAL_NATIVE_FUNCTIONAL_BINDING": local_binding,
+    }
+    if refresh_result:
+        with pytest.raises(RuntimeError, match="could not adopt"):
+            lane.refresh_request_signing_certificate(args, environment, {})
+    else:
+        lane.refresh_request_signing_certificate(args, environment, {})
+    assert len(launches) == 1
+    assert ("--refresh-haip-certificate" in launches[0]) is expected
+    assert launches[0][-1] == "up"
+    assert bool(help_calls) is (not local_binding)
+    assert readiness == ([] if refresh_result else [True])
+
+
 def test_w3c_lane_cleans_up_a_partial_initial_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     commands: list[list[str]] = []
     keycloak_diagnostics: list[str] = []

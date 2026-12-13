@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import subprocess
 from hashlib import sha256
@@ -963,3 +964,33 @@ def test_released_startup_only_retries_registry_acquisition(
     assert calls == [command] * expected_calls
     assert delays == ([15, 45] if expected_calls == 3 else [])
     assert result == (0 if expected_calls == 3 else 43)
+
+@pytest.mark.parametrize(
+    ("advertised", "released", "local", "source_override", "probe", "scoped"),
+    [
+        (True, True, False, False, True, True),
+        (False, True, False, False, True, False),
+        (True, False, False, False, False, False),
+        (True, True, True, False, False, False),
+        (True, True, False, True, False, False),
+    ],
+)
+def test_initial_haip_activation_uses_the_exact_released_launcher_capability(
+    monkeypatch, advertised, released, local, source_override, probe, scoped,
+):
+    launcher = ["python", "/signed-source/scripts/conformance_stack.py", "--haip", "--resume", "up"]
+    monkeypatch.setattr(lifecycle, "marty_command", lambda *_args, **_kwargs: launcher.copy())
+    calls = []
+
+    def help_output(command, **kwargs):
+        calls.append(command)
+        assert "GH_TOKEN" not in kwargs["env"]
+        assert kwargs["timeout"] == 15
+        return subprocess.CompletedProcess(command, 0, stdout="  --activate-haip  activate" if advertised else "")
+
+    monkeypatch.setattr(lifecycle.subprocess, "run", help_output)
+    environment = {"GH_TOKEN": "fixture", "MARTY_CONFORMANCE_SOURCE_MIGRATION_BINARY": "fixture" if source_override else ""}
+    args = argparse.Namespace(local_build=local)
+    result = lifecycle.haip_activation_command(args, {}, environment, released_local_startup=released)
+    assert calls == ([launcher[:2] + ["--help"]] if probe else [])
+    assert result == (launcher[:-1] + ["--activate-haip", "up"] if scoped else launcher)
