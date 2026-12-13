@@ -55,7 +55,7 @@ jobs:
       actions: read
       attestations: read
     env:
-      PRODUCT_GATE_SHA: f28a928f784d3f7322bcca0857138481a8c6984e
+      PRODUCT_GATE_SHA: 698ca3646d6c2b305b11cc396dc28a57f56b58ed
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

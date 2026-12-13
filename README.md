@@ -181,4 +181,4 @@ MIT
 See the [external connector boundary](docs/external-connector-boundary.md) for
 platform test ownership and the separately owned connector qualification TODO.
 
-[pinned-release]: https://github.com/ElevenID/marty-ui/releases/tag/v1.1.274
+[pinned-release]: https://github.com/ElevenID/marty-ui/releases/tag/v1.1.304

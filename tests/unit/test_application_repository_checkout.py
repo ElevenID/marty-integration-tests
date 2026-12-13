@@ -53,8 +53,8 @@ def test_refuse_unapproved_checkout_identity(monkeypatch: pytest.MonkeyPatch, ch
 @pytest.mark.parametrize(
     ("name", "ref"),
     [
-        ("official-interoperability.yml", "3ff1328d163f2dca38e369f17bda77b6334808eb"),
-        ("public-tenant-boundary.yml", "3ff1328d163f2dca38e369f17bda77b6334808eb"),
+        ("official-interoperability.yml", "698ca3646d6c2b305b11cc396dc28a57f56b58ed"),
+        ("public-tenant-boundary.yml", "698ca3646d6c2b305b11cc396dc28a57f56b58ed"),
         ("release.yml", "${{ env.PRODUCT_GATE_SHA }}"),
     ],
 )
