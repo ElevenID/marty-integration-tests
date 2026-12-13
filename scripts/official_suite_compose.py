@@ -18,6 +18,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import FrameType
 from typing import Any
@@ -740,18 +741,8 @@ def stop_started(
     args: argparse.Namespace,
     projects: dict[str, str],
     environment: dict[str, str],
-    *,
-    marty_include_haip: bool | None = None,
 ) -> None:
-    down = dict(components(args, projects, "down"))
-    if marty_include_haip is not None:
-        down["marty"] = lambda: marty_command(
-            args,
-            projects,
-            "down",
-            include_haip=marty_include_haip,
-        )
-    for name, command in down.items():
+    for name, command in components(args, projects, "down"):
         if name not in names:
             continue
         try:
@@ -814,12 +805,15 @@ def execute(args: argparse.Namespace) -> int:
         else {}
     )
     started: list[str] = []
+    result = 1
     try:
-        return start_projects(args, projects, environment, selected, startup_options, started)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        if started and not args.retain_on_up_failure:
+        # The executor joins the private Compose command before any teardown.
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            result = start_projects(args, projects, environment, selected, startup_options, started, executor)
+        return result
+    finally:
+        if result and started and not args.retain_on_up_failure:
             stop_started(started, args, projects, environment)
-        raise
 
 
 def start_projects(
@@ -829,6 +823,7 @@ def start_projects(
     selected: list[tuple[str, Callable[[], list[str]]]],
     startup_options: dict[str, str],
     started: list[str],
+    executor: ThreadPoolExecutor,
 ) -> int:
     up_entries = selected
     if args.oidf and environment.get("MARTY_LOCAL_NATIVE_FUNCTIONAL_BINDING", "").strip():
@@ -843,17 +838,14 @@ def start_projects(
             require_request_object_trust=args.eudi,
         )
     source_override = environment.get("MARTY_CONFORMANCE_SOURCE_MIGRATION_BINARY", "").strip()
+    verifier_preparation = None
     if args.eudi and startup_options and not args.local_build and not source_override:
-        # The verifier and its TLS endpoint use only the reference project's
-        # private network. Start them before native Marty startup. The bridge,
-        # wallet and final public readiness checks stay on the normal path.
+        # The reference verifier uses its own private network. Its detached
+        # startup can run alongside native Marty and HAIP activation.
         started.append("eudi")
-        result = run(eudi_command(projects, "prepare-verifier"), environment)
-        if result:
-            emit_eudi_startup_diagnostic(projects["eudi"], environment)
-            if not args.retain_on_up_failure:
-                stop_started(started, args, projects, environment)
-            return result
+        verifier_preparation = executor.submit(
+            run, eudi_command(projects, "prepare-verifier"), environment.copy(),
+        )
     if args.haip and not externally_certified:
         # Start migrations, KMS, gateway, and the issuer-profile registry before
         # asking the disposable test CA to certify the profile's public DID key.
@@ -862,14 +854,6 @@ def start_projects(
         result = run(marty_command(args, projects, "up", include_haip=False), environment,
                      native_attestation=True, **startup_options)
         if result:
-            if not args.retain_on_up_failure:
-                stop_started(
-                    started,
-                    args,
-                    projects,
-                    environment,
-                    marty_include_haip=False,
-                )
             return result
         stage_haip_profile_certificate(args, projects, environment)
         activation = haip_activation_command(
@@ -880,12 +864,17 @@ def start_projects(
             **({} if "--activate-haip" in activation else startup_options),
         )
         if result:
-            if not args.retain_on_up_failure:
-                stop_started(started, args, projects, environment)
             return result
         up_entries = selected[1:]
 
     for name, command in up_entries:
+        if name == "eudi" and verifier_preparation is not None:
+            # Join before the full Compose invocation attaches the wallet and
+            # bridge to the reference services.
+            result = verifier_preparation.result()
+            if result:
+                emit_eudi_startup_diagnostic(projects["eudi"], environment)
+                return result
         # Include a partially created project in cleanup if its up command fails.
         if name not in started:
             started.append(name)
@@ -896,8 +885,6 @@ def start_projects(
                 diagnose_released_native_model(args, projects["marty"], environment)
             if name == "eudi":
                 emit_eudi_startup_diagnostic(projects["eudi"], environment)
-            if not args.retain_on_up_failure:
-                stop_started(started, args, projects, environment)
             return result
         if name == "eudi":
             wait_for_eudi_readiness(environment)

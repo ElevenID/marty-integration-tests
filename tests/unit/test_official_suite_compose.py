@@ -7,6 +7,7 @@ import importlib.util
 import subprocess
 from hashlib import sha256
 from pathlib import Path
+from threading import Event
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -995,25 +996,52 @@ def test_initial_haip_activation_uses_the_exact_released_launcher_capability(
     assert calls == ([launcher[:2] + ["--help"]] if probe else [])
     assert result == (launcher[:-1] + ["--activate-haip", "up"] if scoped else launcher)
 
-@pytest.mark.parametrize("marty_result,source_override", [(0, False), (17, False), ("error", False), (0, True)])
-def test_released_eudi_starts_private_verifier_first_and_cleans_up_on_failure(
-    tmp_path, monkeypatch, marty_result, source_override,
+@pytest.mark.parametrize(
+    "marty_result,verifier_result,source_override,retain",
+    [
+        (0, 0, False, False),
+        (17, 0, False, False),
+        ("error", 0, False, False),
+        (0, 23, False, False),
+        (0, "error", False, False),
+        (0, 0, True, False),
+        (17, 0, False, True),
+    ],
+)
+def test_released_eudi_overlaps_private_verifier_and_joins_before_attachment_or_cleanup(
+    tmp_path, monkeypatch, marty_result, verifier_result, source_override, retain,
 ):
     calls = []
+    marty_started = Event()
+    verifier_started = Event()
+    verifier_finished = Event()
     environment = {"MARTY_CONFORMANCE_SOURCE_MIGRATION_BINARY": "/fixture/bin"} if source_override else {}
     monkeypatch.setattr(lifecycle, "child_environment", lambda **_kwargs: environment.copy())
     monkeypatch.setattr(lifecycle, "docker_endpoint_is_local", lambda *_args: True)
     monkeypatch.setattr(lifecycle, "diagnose_released_native_model", lambda *_args: None)
     monkeypatch.setattr(lifecycle, "wait_for_eudi_readiness", lambda _env: calls.append(("eudi", "ready")))
+    monkeypatch.setattr(lifecycle, "emit_eudi_startup_diagnostic", lambda *_args: calls.append(("eudi", "diagnose")))
 
     def fake_run(command, _environment, **options):
         call = component(command), action(command)
         calls.append(call)
+        if call == ("eudi", "prepare-verifier"):
+            verifier_started.set()
+            assert marty_started.wait(5), "private verifier blocked Marty startup"
+            verifier_finished.set()
+            if verifier_result == "error":
+                raise OSError("fixture failure")
+            return verifier_result
         if call == ("marty", "up"):
             assert options["native_attestation"] is True
+            marty_started.set()
+            if not source_override:
+                assert verifier_started.wait(5), "private verifier was never scheduled"
             if marty_result == "error":
                 raise OSError("fixture failure")
             return marty_result
+        if not source_override:
+            assert verifier_finished.is_set(), "reference attachment or teardown raced the private startup"
         return 0
 
     monkeypatch.setattr(lifecycle, "run", fake_run)
@@ -1021,13 +1049,21 @@ def test_released_eudi_starts_private_verifier_first_and_cleans_up_on_failure(
         "up", "--eudi", "--run-id", "eudi-prewarm", "--marty-ui", str(marty_checkout(tmp_path)),
         "--stack-manifest", str(tmp_path / "manifest.json"), "--release-ui-revision", "a" * 40,
     ]
-    if marty_result == "error":
+    if retain:
+        args.append("--retain-on-up-failure")
+    expected_result = marty_result or verifier_result
+    if expected_result == "error":
         with pytest.raises(OSError, match="fixture failure"):
             lifecycle.main(args)
     else:
-        assert lifecycle.main(args) == marty_result
-    expected = [] if source_override else [("eudi", "prepare-verifier")]
-    expected.append(("marty", "up"))
-    expected.extend([("eudi", "down"), ("marty", "down")] if marty_result else
-                    [("eudi", "up"), ("eudi", "ready")])
-    assert calls == expected
+        assert lifecycle.main(args) == expected_result
+    if source_override:
+        assert calls.pop(0) == ("marty", "up")
+    else:
+        assert set(calls[:2]) == {("eudi", "prepare-verifier"), ("marty", "up")}
+        assert verifier_finished.is_set()
+        del calls[:2]
+    if verifier_result == 23:
+        assert calls.pop(0) == ("eudi", "diagnose")
+    assert calls == ([] if retain else [("eudi", "down"), ("marty", "down")] if expected_result else
+                     [("eudi", "up"), ("eudi", "ready")])
