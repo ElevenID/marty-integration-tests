@@ -372,3 +372,71 @@ def test_current_reviewed_stack_checkout_matches_manifest_provenance() -> None:
     pin = release.load_pin()
     assert pin["repository"] == "ElevenID/marty-ui"
     assert pin["marty_checkout_commit"] == pin["marty_commit"]
+
+
+def image_acquisition_metadata() -> dict:
+    return {
+        "schema": release.MATERIAL_SCHEMA,
+        "images": [
+            {"repository": release.REPOSITORY, "reference": f"ghcr.io/elevenid/{name}@sha256:{hexdigest}"}
+            for name, hexdigest in (("services", "a" * 64), ("migrations", "b" * 64))
+        ],
+    }
+
+
+def test_attested_stack_images_overlap_and_keep_verify_before_pull(monkeypatch: pytest.MonkeyPatch) -> None:
+    from threading import Barrier
+
+    metadata = image_acquisition_metadata()
+    both_attestations = Barrier(2)
+    calls = {item["reference"]: [] for item in metadata["images"]}
+
+    def run(command: list[str], *, check: bool) -> None:
+        assert check
+        if command[0] == "gh":
+            reference = command[3].removeprefix("oci://")
+            assert command == ["gh", "attestation", "verify", f"oci://{reference}", "--repo", release.REPOSITORY]
+            calls[reference].append("verify")
+            both_attestations.wait(timeout=10)
+            return
+        reference = command[2]
+        assert command == ["docker", "pull", reference]
+        calls[reference].append("pull")
+
+    monkeypatch.setattr(release.subprocess, "run", run)
+    release.pull_attested_images(metadata)
+    assert all(steps == ["verify", "pull"] for steps in calls.values())
+
+
+def test_attestation_failure_prevents_the_matching_image_pull(monkeypatch: pytest.MonkeyPatch) -> None:
+    metadata = image_acquisition_metadata()
+    refused = metadata["images"][0]["reference"]
+    pulled = []
+
+    def run(command: list[str], *, check: bool) -> None:
+        assert check
+        if command[0] == "gh" and command[3] == f"oci://{refused}":
+            raise subprocess.CalledProcessError(1, command)
+        if command[0] == "docker":
+            pulled.append(command[2])
+
+    monkeypatch.setattr(release.subprocess, "run", run)
+    with pytest.raises(subprocess.CalledProcessError):
+        release.pull_attested_images(metadata)
+    assert refused not in pulled
+
+
+def test_malformed_image_is_rejected_before_any_subprocess(monkeypatch: pytest.MonkeyPatch) -> None:
+    metadata = image_acquisition_metadata()
+    metadata["images"][-1]["reference"] = "ghcr.io/elevenid/migrations:latest"
+    monkeypatch.setattr(release.subprocess, "run", lambda *_args, **_kwargs: pytest.fail("unexpected external call"))
+    with pytest.raises(ValueError, match="digest-pinned"):
+        release.pull_attested_images(metadata)
+
+
+@pytest.mark.parametrize("filename", ["official-interoperability.yml", "public-tenant-boundary.yml"])
+def test_official_workflows_acquire_digests_before_consumer_setup(filename: str) -> None:
+    workflow = (ROOT / ".github" / "workflows" / filename).read_text(encoding="utf-8")
+    command = "python scripts/official_stack_release.py pull-attested-images --metadata work/stack/stack-metadata.json"
+    assert workflow.count(command) == 1
+    assert workflow.index(command) < workflow.index("python scripts/render_stack_env.py")
