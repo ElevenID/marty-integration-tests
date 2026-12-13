@@ -56,8 +56,9 @@ def test_real_child_receives_no_github_authority_by_default() -> None:
     assert json.loads(child.stdout) == []
 
 
+@pytest.mark.parametrize("supports_refresh", [False, True])
 def test_certificate_refresh_scopes_attestation_authority_to_native_launcher(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, supports_refresh: bool,
 ) -> None:
     spec = importlib.util.spec_from_file_location(
         "refresh_lane", ROOT / "scripts" / "official_interoperability_lane.py",
@@ -77,7 +78,10 @@ def test_certificate_refresh_scopes_attestation_authority_to_native_launcher(
 
     def capture(command: list[str], **options: Any) -> SimpleNamespace:
         observed.append((command, options["env"]))
-        return SimpleNamespace(returncode=0)
+        return SimpleNamespace(
+            returncode=0,
+            stdout="  --refresh-haip-certificate  refresh" if supports_refresh and command[-1] == "--help" else "",
+        )
 
     monkeypatch.setattr(module.subprocess, "run", capture)
     args = SimpleNamespace(
@@ -89,10 +93,14 @@ def test_certificate_refresh_scopes_attestation_authority_to_native_launcher(
     incoming["OIDF_MARTY_GATEWAY_URL"] = "https://issuer.test"
     assert module.refresh_request_signing_certificate(args, incoming, {}) == certificate
     assert module.run([sys.executable, "official-upstream.py"], incoming) == 0
-    command, environment = observed[0]
-    assert command[1] == str((args.marty_ui / "scripts" / "conformance_stack.py").resolve())
+    launcher = str((args.marty_ui / "scripts" / "conformance_stack.py").resolve())
+    assert observed[0][0] == [sys.executable, launcher, "--help"]
+    assert not set(observed[0][1]) & GITHUB_AUTH_KEYS
+    command, environment = observed[1]
+    assert command[1] == launcher
+    assert ("--refresh-haip-certificate" in command) == supports_refresh
     assert "--resume" in command and command[-1] == "up"
     assert set(environment) & GITHUB_AUTH_KEYS == {"GH_TOKEN"}
     assert environment["GH_TOKEN"] == "synthetic-trusted-startup-authority"
-    assert not set(observed[1][1]) & GITHUB_AUTH_KEYS
+    assert not set(observed[2][1]) & GITHUB_AUTH_KEYS
     assert gateway_checks == [{**incoming, **certificate}]
