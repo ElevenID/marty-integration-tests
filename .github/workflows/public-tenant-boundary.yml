@@ -107,10 +107,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          while IFS=$'\t' read -r repository reference; do
-            gh attestation verify "oci://$reference" --repo "$repository"
-            docker pull "$reference"
-          done < <(jq -r '.images[] | [.repository, .reference] | @tsv' work/stack/stack-metadata.json)
+          python scripts/official_stack_release.py pull-attested-images --metadata work/stack/stack-metadata.json
           python scripts/render_stack_env.py --manifest work/stack/stack-manifest.json --output work/stack/.env.stack --allow-historical-three-image
 
       - name: Install attested released DIDComm verifier

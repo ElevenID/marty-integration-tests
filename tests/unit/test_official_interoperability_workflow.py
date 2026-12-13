@@ -253,7 +253,7 @@ def test_workflow_is_manual_and_monthly_with_isolated_standard_runner_lanes() ->
 def test_workflow_attests_released_inputs_and_never_uploads_raw_evidence() -> None:
     text = WORKFLOW.read_text(encoding="utf-8")
     assert "official_stack_release.py materialize" in text
-    assert 'gh attestation verify "oci://$reference"' in text
+    assert "official_stack_release.py pull-attested-images" in text
     assert "eudi_test_material.py generate" in text
     assert "eudi_test_material.py validate" in text
     assert 'admin_password="$(openssl rand -hex 32)!A1"' in text

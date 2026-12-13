@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
 
@@ -21,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PIN = ROOT / "conformance" / "stack-under-test.json"
 PIN_SCHEMA = "elevenid.official-stack-pin/v1"
 STACK_SCHEMA = "marty.stack/v1"
+MATERIAL_SCHEMA = "elevenid.official-stack-material/v1"
 REPOSITORY = "ElevenID/marty-ui"
 PRODUCER_REPOSITORIES = APPLICATION_NAMES
 ASSET = "stack-manifest.json"
@@ -149,7 +151,7 @@ def validate_stack_manifest(path: Path, pin: dict[str, str]) -> dict[str, object
     except ValueError as exc:
         raise ValueError(f"released stack cannot render official Compose inputs: {exc}") from exc
     return {
-        "schema": "elevenid.official-stack-material/v1",
+        "schema": MATERIAL_SCHEMA,
         "repository": pin["repository"],
         "release_tag": pin["release_tag"],
         "manifest_asset": pin["manifest_asset"],
@@ -294,11 +296,45 @@ def download_and_attest(pin: dict[str, str], output_dir: Path) -> Path:
     return manifest_path
 
 
+def pull_attested_images(metadata: dict) -> None:
+    """Acquire each immutable image only after its repository attestation passes."""
+    if not isinstance(metadata, dict) or metadata.get("schema") != MATERIAL_SCHEMA:
+        raise ValueError("invalid official stack image metadata")
+    images = metadata.get("images")
+    if not isinstance(images, list) or not images:
+        raise ValueError("official stack image metadata has no images")
+
+    for image in images:
+        if not isinstance(image, dict):
+            raise ValueError("invalid official stack image")
+        repository, reference = image.get("repository"), image.get("reference")
+        if not isinstance(repository, str) or not REPOSITORY_NAME.fullmatch(repository):
+            raise ValueError("invalid official stack image repository")
+        if not isinstance(reference, str):
+            raise ValueError("invalid official stack image reference")
+        uri, _, digest = reference.partition("@")
+        if not OCI_URI.fullmatch(uri) or not uri[0].isalnum() or not SHA256.fullmatch(digest):
+            raise ValueError("official stack image reference must be digest-pinned")
+
+    def verify_and_pull(image: dict) -> None:
+        reference = image["reference"]
+        subprocess.run(
+            ["gh", "attestation", "verify", f"oci://{reference}", "--repo", image["repository"]],
+            check=True,
+        )
+        subprocess.run(["docker", "pull", reference], check=True)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        list(workers.map(verify_and_pull, images))
+
+
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description=__doc__)
     commands = result.add_subparsers(dest="command", required=True)
     validate = commands.add_parser("validate-pin")
     validate.add_argument("--pin", type=Path, default=DEFAULT_PIN)
+    pull = commands.add_parser("pull-attested-images")
+    pull.add_argument("--metadata", type=Path, required=True)
     materialize = commands.add_parser("materialize")
     materialize.add_argument("--pin", type=Path, default=DEFAULT_PIN)
     materialize.add_argument("--output-dir", type=Path, required=True)
@@ -319,6 +355,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "validate-pin":
         pin = load_pin(args.pin.resolve())
         print(json.dumps(pin, indent=2, sort_keys=True))
+        return 0
+    if args.command == "pull-attested-images":
+        pull_attested_images(json.loads(args.metadata.read_text(encoding="utf-8")))
         return 0
     if args.command == "materialize-candidate":
         metadata = materialize_candidate(
