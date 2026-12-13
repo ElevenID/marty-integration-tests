@@ -10,7 +10,7 @@ help:
 	@echo ""
 	@echo "  make install           - Install test dependencies"
 	@echo "  make install-e2e       - Install browser-test dependencies and Chromium"
-	@echo "  make stack-env         - Verify STACK_MANIFEST and render digest-only image inputs"
+	@echo "  make stack-env         - Validate manifest structure and render digest-only image inputs"
 	@echo "  make start             - Start the immutable stack described by STACK_MANIFEST"
 	@echo "  make stop              - Stop all services"
 	@echo "  make restart           - Restart all services"
