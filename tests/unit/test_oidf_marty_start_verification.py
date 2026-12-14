@@ -474,3 +474,18 @@ def test_gateway_session_uses_public_login_only_when_not_preconfigured(
 
     monkeypatch.setenv("OIDF_MARTY_SESSION_ID", "operator-supplied-session")
     assert oidf_start.gateway_session_id() == "operator-supplied-session"
+
+
+def test_gateway_session_login_uses_only_supplied_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OIDF_MARTY_SESSION_ID", "ambient-session")
+    supplied = {"OIDF_MARTY_GATEWAY_URL": "https://marty.test", "OIDF_MARTY_PUBLIC_LOGIN_COMMAND": "public_login.py"}
+
+    def launch(command, *, env, **kwargs):
+        assert command[1] == "public_login.py"
+        assert env == supplied
+        assert kwargs["capture_output"] is True
+        return subprocess.CompletedProcess(command, 0, "public-session\n", "")
+
+    monkeypatch.setattr(oidf_start.subprocess, "run", launch)
+    assert oidf_start.gateway_session_id(supplied) == "public-session"
+    assert oidf_start.gateway_session_id({"OIDF_MARTY_SESSION_ID": "supplied-session"}) == "supplied-session"

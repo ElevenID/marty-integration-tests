@@ -953,6 +953,7 @@ def test_oidf_lane_binds_the_disposable_trust_profile_to_the_real_flow(
         return 0
 
     monkeypatch.setattr(lane, "run", fake_run)
+    monkeypatch.setattr(lane, "gateway_session_id", lambda _environment: "fixture-session")
     monkeypatch.setattr(lane, "wait_for_lane_gateway", lambda _args, _environment: None)
     monkeypatch.setattr(
         lane,
@@ -1041,6 +1042,7 @@ def test_oidf_final_lane_emits_browser_runtime_diagnostic_after_browser_failure(
         return 0
 
     monkeypatch.setattr(lane, "run", fake_run)
+    monkeypatch.setattr(lane, "gateway_session_id", lambda _environment: "fixture-session")
     monkeypatch.setattr(lane, "wait_for_lane_gateway", lambda _args, _environment: None)
     monkeypatch.setattr(lane, "emit_oid4vp_browser_runtime_diagnostic", diagnostics.append)
     monkeypatch.setattr(
@@ -1143,6 +1145,7 @@ def test_oidf_url_query_lane_runs_the_exact_active_direct_query_profile(
         return 0
 
     monkeypatch.setattr(lane, "run", fake_run)
+    monkeypatch.setattr(lane, "gateway_session_id", lambda _environment: "fixture-session")
     monkeypatch.setattr(lane, "wait_for_lane_gateway", lambda _args, _environment: None)
     discarded: list[Path] = []
     monkeypatch.setattr(lane, "discard_disposable_certificate_authority", discarded.append)
@@ -1205,6 +1208,53 @@ def test_oidf_url_query_lane_runs_the_exact_active_direct_query_profile(
     )
     assert suite_environment["OIDF_MARTY_FLOW_AUDIT_DIR"] == str(tmp_path / "output/private/oidf-flow-audit")
     assert discarded == [tmp_path / "haip"]
+
+
+@pytest.mark.parametrize(("capture_result", "attachment_result", "expected"), [(0, 0, 0), (0, 3, 3), (2, 0, 2)])
+def test_review_capture_and_attachment_share_only_the_public_session(
+    tmp_path, monkeypatch, capture_result, attachment_result, expected
+):
+    login_environments = []
+    calls = []
+    masks = []
+    environment = {"OIDF_MARTY_GATEWAY_URL": "https://marty.test", "GH_TOKEN": "unrelated-automation-token"}
+
+    def login(selected):
+        login_environments.append(dict(selected))
+        assert len(login_environments) == 1
+        return "fixture-gateway-cookie"
+
+    def run(command, selected):
+        calls.append((Path(command[1]).name, dict(selected)))
+        return capture_result if command[1].endswith("oidf_marty_verification_evidence.py") else attachment_result
+
+    monkeypatch.setattr(lane, "gateway_session_id", login)
+    monkeypatch.setattr(lane, "mask_github_secret", masks.append)
+    monkeypatch.setattr(lane, "run", run)
+    args = SimpleNamespace(output_dir=tmp_path, oidf_runner=tmp_path / "runner")
+    assert lane.capture_oidf_review_evidence(args, environment, "oid4vp-verifier") == expected
+    assert login_environments == [{"OIDF_MARTY_GATEWAY_URL": "https://marty.test"}]
+    assert masks == ["fixture-gateway-cookie"]
+    assert "OIDF_MARTY_SESSION_ID" not in environment
+    assert [script for script, _ in calls] == (
+        ["oidf_marty_verification_evidence.py"]
+        if capture_result else ["oidf_marty_verification_evidence.py", "oidf_marty_review_images.py"]
+    )
+    assert all(selected["OIDF_MARTY_SESSION_ID"] == "fixture-gateway-cookie" for _, selected in calls)
+    assert all("GH_TOKEN" not in selected for _, selected in calls)
+
+
+def test_review_evidence_login_failure_is_redacted(tmp_path, monkeypatch, capsys):
+    def login(_environment):
+        raise RuntimeError("private login response with a disposable credential")
+
+    def unexpected_run(*_args):
+        pytest.fail("evidence must not run without a Gateway session")
+
+    monkeypatch.setattr(lane, "gateway_session_id", login)
+    monkeypatch.setattr(lane, "run", unexpected_run)
+    assert lane.capture_oidf_review_evidence(SimpleNamespace(output_dir=tmp_path), {}, "oid4vp-verifier") == 2
+    assert capsys.readouterr().out == "OIDF review evidence could not acquire a public Gateway session.\n"
 
 
 def test_mdoc_fixture_bootstrap_receives_the_exact_runner_source(
@@ -1273,6 +1323,7 @@ def test_oidf_mdoc_lane_selects_the_iso_mdl_profile(
         return 0
 
     monkeypatch.setattr(lane, "run", fake_run)
+    monkeypatch.setattr(lane, "gateway_session_id", lambda _environment: "fixture-session")
     monkeypatch.setattr(lane, "emit_mdoc_runtime_diagnostic", diagnostics.append)
     monkeypatch.setattr(lane, "wait_for_lane_gateway", lambda _args, _environment: None)
     monkeypatch.setattr(lane, "refresh_request_signing_certificate", lambda *_args: {})
