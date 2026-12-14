@@ -5,6 +5,7 @@ import copy
 import hashlib
 import importlib.util
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -220,3 +221,41 @@ def test_real_image_upload_is_read_back_and_idempotent_without_approval(
     assert first["automated_assessment"] == case["automated_assessment"]
     assert second["reused_existing_image"] is True
     assert infos[0]["result"] == "REVIEW"
+
+
+def test_attachment_failure_logs_only_the_static_stage(tmp_path, monkeypatch, capsys) -> None:
+    private = tmp_path / "private" / "images"
+    private.mkdir(parents=True)
+    output = tmp_path / "review-receipt.json"
+    arguments = ["oidf_marty_review_images", "--profile", "oid4vp-verifier"]
+    for flag, value in (
+        ("official-output", tmp_path / "official"),
+        ("capture-report", tmp_path / "capture.json"),
+        ("private-images", private),
+        ("flow-audit-dir", tmp_path / "audit"),
+        ("private-export", tmp_path / "reexport"),
+        ("oidf-runner", tmp_path / "runner"),
+        ("output", output),
+    ):
+        arguments.extend([f"--{flag}", str(value)])
+    monkeypatch.setattr(sys, "argv", arguments)
+    monkeypatch.setenv("CONFORMANCE_SERVER", "https://localhost")
+    monkeypatch.setattr(review, "load_manifest", lambda: {})
+    monkeypatch.setattr(review, "validate_runner", lambda *_: None)
+
+    def fail_to_load_export(_):
+        raise ValueError("private browser or upstream report details")
+
+    monkeypatch.setattr(review, "exported_module_info", fail_to_load_export)
+
+    assert review.main() == 2
+    status = json.loads(capsys.readouterr().out)
+    assert status == {
+        "state": "FAILED",
+        "images": 0,
+        "review_status": "PENDING",
+        "failure_stage": "official_plan_binding",
+    }
+    assert json.loads(output.read_text())["failure_stage"] == "official_plan_binding"
+    private_error = private.parent / "review-receipt-private-error.json"
+    assert "private browser or upstream report details" in private_error.read_text()

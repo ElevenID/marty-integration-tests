@@ -242,16 +242,19 @@ def main() -> int:
     parser.add_argument("--profile", required=True)
     args = parser.parse_args()
     receipt: dict = {"schema": "elevenid.official-real-ui-images/v1", "state": "FAILED", "review_status": "PENDING"}
+    stage = "official_runner_setup"
     try:
         manifest = load_manifest()
         validate_runner(args.oidf_runner, manifest)
         server = local_server(required_env("CONFORMANCE_SERVER"))
+        stage = "official_plan_binding"
         infos = exported_module_info(args.official_output)
         coverage = official_plan_coverage(args.official_output, manifest["profiles"][args.profile]["test_plan"])
         if not coverage["complete"]:
             raise ValueError("official plan coverage is not complete")
         _, plan_variant = parse_variant_selection(manifest["profiles"][args.profile]["test_plan"])
         labels = {row["test_name"]: row["interaction_name"] for row in coverage["module_bindings"]}
+        stage = "official_review_obligations"
         obligations = {
             doc["testInfo"]["testName"]: positive_review_obligation(
                 doc,
@@ -262,11 +265,13 @@ def main() -> int:
             for doc in exported_module_documents(args.official_output)
             if doc["testInfo"].get("result") == "REVIEW"
         }
+        stage = "captured_flow_and_image_binding"
         capture = json.loads(args.capture_report.read_text(encoding="utf-8"))
         bound_infos = [dict(info, interaction_name=labels[info["testName"]]) for info in infos]
         cases = captured_cases(
             bound_infos, capture, args.private_images, args.flow_audit_dir, review_obligations=obligations
         )
+        stage = "original_export_integrity"
         originals = {
             path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in args.official_output.glob("*.zip")
         }
@@ -279,10 +284,13 @@ def main() -> int:
             headers = {"Authorization": "Bearer " + token} if token else {}
             insecure = "CONFORMANCE_DEV_MODE" in os.environ or "DISABLE_SSL_VERIFY" in os.environ
             for case in cases:
+                stage = "gateway_result_readback"
                 _, outcome, _ = read_flow_evidence(base_url, session, case["flow_id"], review_required=True)
                 if outcome != SUCCESS:
                     raise ValueError("Marty verification result no longer matches its capture")
+                stage = "official_image_attachment"
                 rows.append(attach_image(server, headers, case, insecure=insecure))
+            stage = "official_image_reexport"
             args.private_export.mkdir(mode=0o700, parents=True, exist_ok=False)
             log_path = args.private_export / "stock-export-private.log"
             log_path.touch(mode=0o600, exist_ok=False)
@@ -310,6 +318,7 @@ def main() -> int:
             if any(case["sha256"] not in exported_images.get(case["test_name"], set()) for case in cases):
                 raise ValueError("official re-export is missing an actual verifier image")
             receipt["official_export_sha256"] = hashlib.sha256(exported.read_bytes()).hexdigest()
+        stage = "original_export_integrity"
         if originals != {
             path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in args.official_output.glob("*.zip")
         }:
@@ -323,7 +332,7 @@ def main() -> int:
             plan_binding_sha256=coverage["binding_sha256"],
         )
     except Exception as error:  # noqa: BLE001 - keep private API/configuration data out of public output
-        receipt["error_class"] = type(error).__name__
+        receipt.update(error_class=type(error).__name__, failure_stage=stage)
         write_private_json(
             args.private_images.parent / (args.output.stem + "-private-error.json"),
             {"error_class": type(error).__name__, "error": str(error)},
@@ -334,13 +343,14 @@ def main() -> int:
         try:
             finalize_evidence_artifacts(args.official_output)
         except Exception as error:  # noqa: BLE001 - no private paths/API data in public diagnostics
-            receipt.update(state="FAILED", error_class=type(error).__name__)
+            receipt.update(state="FAILED", error_class=type(error).__name__, failure_stage="final_export_inventory")
             args.output.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
             write_private_json(args.private_images.parent / (args.output.stem + "-inventory-private-error.json"),
                                {"error_class": type(error).__name__, "error": str(error)})
-    print(
-        json.dumps({"state": receipt["state"], "images": len(receipt.get("modules", [])), "review_status": "PENDING"})
-    )
+    status = {"state": receipt["state"], "images": len(receipt.get("modules", [])), "review_status": "PENDING"}
+    if "failure_stage" in receipt:
+        status["failure_stage"] = receipt["failure_stage"]
+    print(json.dumps(status))
     return 2 if receipt["state"] == "FAILED" else 0
 
 
