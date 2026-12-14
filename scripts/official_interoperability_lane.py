@@ -50,6 +50,7 @@ from official_verification_api import (  # noqa: E402
 )
 from official_suite_checkout import verify_checkout  # noqa: E402
 from official_suite_compose import RUN_ID, project_names  # noqa: E402
+from oidf_marty_start_verification import gateway_session_id  # noqa: E402
 from oidf_mdoc_binding_audit import audit as audit_oidf_mdoc_binding  # noqa: E402
 from oidf_sd_jwt_diagnostic_audit import audit as audit_oidf_sd_jwt_diagnostics  # noqa: E402
 from render_stack_env import (  # noqa: E402
@@ -1577,6 +1578,48 @@ def base_environment(args: argparse.Namespace) -> tuple[dict[str, str], dict[str
     return environment, metadata
 
 
+def capture_oidf_review_evidence(args: argparse.Namespace, environment: dict[str, str], profile: str) -> int:
+    # Share one authenticated Gateway session only across the two owned evidence commands.
+    # The upstream suite has already run, and teardown never receives this session.
+    evidence_environment = subprocess_environment(environment)
+    try:
+        session = gateway_session_id(evidence_environment)
+    except (OSError, RuntimeError, ValueError):
+        print("OIDF review evidence could not acquire a public Gateway session.", flush=True)
+        return 2
+    mask_github_secret(session)
+    evidence_environment["OIDF_MARTY_SESSION_ID"] = session
+    evidence_result = run(
+        [
+            sys.executable,
+            str(ROOT / "scripts" / "oidf_marty_verification_evidence.py"),
+            "--flow-audit-dir", str(args.output_dir / "private" / "oidf-flow-audit"),
+            "--module-results", str(args.output_dir / "raw" / profile / "module-results.json"),
+            "--private-output", str(args.output_dir / "private" / "verification-evidence"),
+            "--output", str(args.output_dir / "raw" / profile / "marty-verification-evidence.json"),
+        ],
+        evidence_environment,
+    )
+    if evidence_result == 0:
+        attachment_result = run(
+            [
+                sys.executable,
+                str(ROOT / "scripts" / "oidf_marty_review_images.py"),
+                "--profile", profile,
+                "--oidf-runner", str(args.oidf_runner),
+                "--official-output", str(args.output_dir / "raw" / profile),
+                "--capture-report", str(args.output_dir / "raw" / profile / "marty-verification-evidence.json"),
+                "--private-images", str(args.output_dir / "private" / "verification-evidence"),
+                "--flow-audit-dir", str(args.output_dir / "private" / "oidf-flow-audit"),
+                "--private-export", str(args.output_dir / "private" / "official-review-evidence-export"),
+                "--output", str(args.output_dir / "raw" / profile / "official-real-ui-images.json"),
+            ],
+            evidence_environment,
+        )
+        return attachment_result
+    return evidence_result
+
+
 def run_oidf(args: argparse.Namespace, environment: dict[str, str]) -> int:
     haip = args.lane == "haip"
     mdoc = args.lane == "oid4vp-mdoc"
@@ -1713,35 +1756,8 @@ def run_oidf(args: argparse.Namespace, environment: dict[str, str]) -> int:
             lane=args.lane,
         )
         result = browser_result or official_result
-        evidence_result = run(
-            [
-                sys.executable,
-                str(ROOT / "scripts" / "oidf_marty_verification_evidence.py"),
-                "--flow-audit-dir", str(args.output_dir / "private" / "oidf-flow-audit"),
-                "--module-results", str(args.output_dir / "raw" / profile / "module-results.json"),
-                "--private-output", str(args.output_dir / "private" / "verification-evidence"),
-                "--output", str(args.output_dir / "raw" / profile / "marty-verification-evidence.json"),
-            ],
-            environment,
-        )
+        evidence_result = capture_oidf_review_evidence(args, environment, profile)
         result = result or evidence_result
-        if evidence_result == 0:
-            attachment_result = run(
-                [
-                    sys.executable,
-                    str(ROOT / "scripts" / "oidf_marty_review_images.py"),
-                    "--profile", profile,
-                    "--oidf-runner", str(args.oidf_runner),
-                    "--official-output", str(args.output_dir / "raw" / profile),
-                    "--capture-report", str(args.output_dir / "raw" / profile / "marty-verification-evidence.json"),
-                    "--private-images", str(args.output_dir / "private" / "verification-evidence"),
-                    "--flow-audit-dir", str(args.output_dir / "private" / "oidf-flow-audit"),
-                    "--private-export", str(args.output_dir / "private" / "official-review-evidence-export"),
-                    "--output", str(args.output_dir / "raw" / profile / "official-real-ui-images.json"),
-                ],
-                environment,
-            )
-            result = result or attachment_result
     finally:
         compose_log = args.output_dir / "private" / "compose.log"
         run(

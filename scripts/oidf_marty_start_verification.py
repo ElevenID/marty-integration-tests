@@ -440,7 +440,7 @@ def write_private_flow_audit(payload: dict[str, Any], result: dict[str, Any]) ->
         output.write(serialized)
 
 
-def gateway_session_id() -> str:
+def gateway_session_id(environment: dict[str, str] | None = None) -> str:
     """Use an existing session only when an operator deliberately supplies one.
 
     Disposable official runs normally leave ``OIDF_MARTY_SESSION_ID`` unset.
@@ -448,18 +448,23 @@ def gateway_session_id() -> str:
     resulting cookie in this process only. This prevents an internal service
     login or a synthetic session from becoming part of verifier evidence.
     """
-    existing = os.environ.get("OIDF_MARTY_SESSION_ID", "").strip()
+    settings = os.environ if environment is None else environment
+    existing = settings.get("OIDF_MARTY_SESSION_ID", "").strip()
     if existing:
+        if existing.splitlines() != [existing]:
+            raise ValueError("configured OIDF Gateway session must be one line")
         return existing
     command = Path(
-        os.environ.get("OIDF_MARTY_PUBLIC_LOGIN_COMMAND", "") or Path(__file__).with_name("oidf_marty_public_login.py")
+        settings.get("OIDF_MARTY_PUBLIC_LOGIN_COMMAND", "") or Path(__file__).with_name("oidf_marty_public_login.py")
     )
-    completed = subprocess.run([sys.executable, str(command)], capture_output=True, text=True, check=False)
+    completed = subprocess.run(
+        [sys.executable, str(command)], env=environment, capture_output=True, text=True, check=False
+    )
     if completed.returncode:
         detail = completed.stderr.strip()
         raise RuntimeError(f"OIDF public login command failed: {detail[:400]}")
     session_id = completed.stdout.strip()
-    if not session_id or "\n" in session_id:
+    if not session_id or session_id.splitlines() != [session_id]:
         raise RuntimeError("OIDF public login command did not return one session ID")
     return session_id
 

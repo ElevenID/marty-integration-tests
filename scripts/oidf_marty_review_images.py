@@ -271,13 +271,14 @@ def main() -> int:
         cases = captured_cases(
             bound_infos, capture, args.private_images, args.flow_audit_dir, review_obligations=obligations
         )
-        stage = "original_export_integrity"
+        stage = "original_export_snapshot"
         originals = {
             path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in args.official_output.glob("*.zip")
         }
         rows = []
         receipt["modules"] = rows
         if cases:
+            stage = "gateway_attachment_session"
             base_url = public_origin(required_env("OIDF_MARTY_GATEWAY_URL"))
             session = gateway_session_id()
             token = os.environ.get("CONFORMANCE_TOKEN")
@@ -323,6 +324,7 @@ def main() -> int:
             path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in args.official_output.glob("*.zip")
         }:
             raise ValueError("original official exports changed")
+        stage = "official_runner_integrity"
         validate_runner(args.oidf_runner, manifest)
         receipt.update(
             state="ATTACHED" if cases else "NO_REVIEW_IMAGES_REQUIRED",
