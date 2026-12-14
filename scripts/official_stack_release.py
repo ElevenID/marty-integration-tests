@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
@@ -26,6 +27,10 @@ MATERIAL_SCHEMA = "elevenid.official-stack-material/v1"
 REPOSITORY = "ElevenID/marty-ui"
 PRODUCER_REPOSITORIES = APPLICATION_NAMES
 ASSET = "stack-manifest.json"
+PUBLIC_VERIFIER_UNAVAILABLE = (
+    "Error: failed to choose verifier based on provided bundle issuer: "
+    "public good verifier is not available (initialization may have failed)"
+)
 SEMVER_TAG = re.compile(r"^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?$")
 SHA256 = re.compile(r"^sha256:[0-9a-f]{64}$")
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
@@ -318,10 +323,24 @@ def pull_attested_images(metadata: dict) -> None:
 
     def verify_and_pull(image: dict) -> None:
         reference = image["reference"]
-        subprocess.run(
-            ["gh", "attestation", "verify", f"oci://{reference}", "--repo", image["repository"]],
-            check=True,
-        )
+        command = ["gh", "attestation", "verify", f"oci://{reference}", "--repo", image["repository"]]
+        for delay in (1, 2, 0):
+            try:
+                result = subprocess.run(
+                    command, check=True, stderr=subprocess.PIPE, text=True, timeout=90,
+                )
+            except subprocess.CalledProcessError as error:
+                diagnostic = error.stderr or ""
+                if diagnostic:
+                    print(diagnostic, file=sys.stderr, end="")
+                # Retry only trust-root initialization. A verifier verdict is final.
+                if not delay or PUBLIC_VERIFIER_UNAVAILABLE not in diagnostic.splitlines():
+                    raise
+                time.sleep(delay)
+            else:
+                if result.stderr:
+                    print(result.stderr, file=sys.stderr, end="")
+                break
         subprocess.run(["docker", "pull", reference], check=True)
 
     with ThreadPoolExecutor(max_workers=2) as workers:
@@ -379,6 +398,6 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (OSError, ValueError, json.JSONDecodeError, subprocess.CalledProcessError) as exc:
+    except (OSError, ValueError, json.JSONDecodeError, subprocess.SubprocessError) as exc:
         print(f"Official stack release error: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc

@@ -391,17 +391,19 @@ def test_attested_stack_images_overlap_and_keep_verify_before_pull(monkeypatch: 
     both_attestations = Barrier(2)
     calls = {item["reference"]: [] for item in metadata["images"]}
 
-    def run(command: list[str], *, check: bool) -> None:
+    def run(command: list[str], *, check: bool, **kwargs) -> subprocess.CompletedProcess:
         assert check
         if command[0] == "gh":
             reference = command[3].removeprefix("oci://")
             assert command == ["gh", "attestation", "verify", f"oci://{reference}", "--repo", release.REPOSITORY]
             calls[reference].append("verify")
             both_attestations.wait(timeout=10)
-            return
+            assert kwargs == {"stderr": subprocess.PIPE, "text": True, "timeout": 90}
+            return subprocess.CompletedProcess(command, 0, stderr="")
         reference = command[2]
         assert command == ["docker", "pull", reference]
         calls[reference].append("pull")
+        return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr(release.subprocess, "run", run)
     release.pull_attested_images(metadata)
@@ -412,18 +414,54 @@ def test_attestation_failure_prevents_the_matching_image_pull(monkeypatch: pytes
     metadata = image_acquisition_metadata()
     refused = metadata["images"][0]["reference"]
     pulled = []
+    rejected = []
 
-    def run(command: list[str], *, check: bool) -> None:
+    def run(command: list[str], *, check: bool, **kwargs) -> subprocess.CompletedProcess:
         assert check
         if command[0] == "gh" and command[3] == f"oci://{refused}":
-            raise subprocess.CalledProcessError(1, command)
+            rejected.append(command)
+            raise subprocess.CalledProcessError(1, command, stderr="Error: signature verification failed\n")
         if command[0] == "docker":
             pulled.append(command[2])
+        return subprocess.CompletedProcess(command, 0, stderr="")
 
     monkeypatch.setattr(release.subprocess, "run", run)
     with pytest.raises(subprocess.CalledProcessError):
         release.pull_attested_images(metadata)
     assert refused not in pulled
+    assert len(rejected) == 1
+
+
+@pytest.mark.parametrize("failures", [1, 3])
+def test_only_verifier_initialization_can_retry(monkeypatch: pytest.MonkeyPatch, failures: int) -> None:
+    metadata = image_acquisition_metadata()
+    metadata["images"] = metadata["images"][:1]
+    reference = metadata["images"][0]["reference"]
+    verify = ["gh", "attestation", "verify", f"oci://{reference}", "--repo", release.REPOSITORY]
+    pull = ["docker", "pull", reference]
+    commands = []
+    delays = []
+
+    def run(command: list[str], *, check: bool, **kwargs) -> subprocess.CompletedProcess:
+        commands.append(command)
+        assert check
+        if command == verify and len(commands) <= failures:
+            raise subprocess.CalledProcessError(
+                1, command, stderr=release.PUBLIC_VERIFIER_UNAVAILABLE + "\n",
+            )
+        return subprocess.CompletedProcess(command, 0, stderr="")
+
+    monkeypatch.setattr(release.subprocess, "run", run)
+    monkeypatch.setattr(release.time, "sleep", delays.append)
+    if failures == 3:
+        with pytest.raises(subprocess.CalledProcessError):
+            release.pull_attested_images(metadata)
+        assert commands == [verify, verify, verify]
+        assert delays == [1, 2]
+    else:
+        release.pull_attested_images(metadata)
+        assert commands == [verify, verify, pull]
+        assert delays == [1]
 
 
 def test_malformed_image_is_rejected_before_any_subprocess(monkeypatch: pytest.MonkeyPatch) -> None:
