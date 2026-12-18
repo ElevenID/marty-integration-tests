@@ -32,6 +32,7 @@ from oidf_marty_start_verification import gateway_session_id, https_url
 
 from tests.integration.gateway.helpers.mdoc_test_certificate import (
     create_disposable_issuer_certificate_chain,
+    document_signer_certificate_policy,
 )
 
 DEFAULT_ORGANIZATION = "00000000-0000-0000-0000-000000000001"
@@ -1444,18 +1445,27 @@ def bootstrap(
             result["w3c_trust_profile_id"] = w3c_trust_profile_id
             result["w3c_trusted_issuer_id"] = issuer_did
         if not w3c and not oid4vci:
-            created_trust_profile = request(
-                gateway_url,
-                session_id,
-                "/v1/trust-profiles",
-                method="POST",
-                json_body=trust_profile_payload(
-                    organization_id,
-                    None if mdoc else oidf_signer_public_jwk,
-                    run_id=run_id,
-                    mdoc_trust_anchor_pem=(oidf_mdoc_trust_anchor_pem if mdoc else None),
-                ),
+            trust_profile = trust_profile_payload(
+                organization_id,
+                None if mdoc else oidf_signer_public_jwk,
+                run_id=run_id,
+                mdoc_trust_anchor_pem=(oidf_mdoc_trust_anchor_pem if mdoc else None),
             )
+            if mdoc:
+                openapi = request(gateway_url, session_id, "/openapi.json", method="GET")
+                if not isinstance(openapi, dict):
+                    raise ValueError("public Gateway OpenAPI document is missing")
+                policy = document_signer_certificate_policy(openapi)
+                if policy is not None:
+                    trust_profile["certificate_policy"] = policy
+            created_trust_profile = request(
+                gateway_url, session_id, "/v1/trust-profiles", method="POST", json_body=trust_profile,
+            )
+            if "certificate_policy" in trust_profile and (
+                not isinstance(created_trust_profile, dict)
+                or created_trust_profile.get("certificate_policy") != trust_profile["certificate_policy"]
+            ):
+                raise ValueError("OID4VP mdoc trust profile did not save its certificate policy")
             trust_profile_id = response_id(created_trust_profile, "OID4VP trust profile")
             # Govern direct signer pins through an exact issuer relationship.
             # An explicit ROOT_CA instead authorizes its authenticated certificate

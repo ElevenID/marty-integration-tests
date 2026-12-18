@@ -21,6 +21,19 @@ from cryptography.x509.oid import NameOID
 TEST_CERTIFICATE_COUNTRY = "US"
 
 
+def document_signer_certificate_policy(openapi: dict[str, Any]) -> dict[str, str] | None:
+    """Use explicit certificate rules when the target Gateway advertises them."""
+    properties = openapi["components"]["schemas"]["schemas__trust_profile"]["properties"]
+    if "certificate_policy" not in properties:
+        return None
+    return {
+        "trust_anchor_validity": "SUPPLIED_ONLY",
+        "trust_anchor_constraints": "SUPPLIED_ONLY",
+        # The fixture pins the exact OIDF leaf even when it is CA-signed.
+        "direct_pin_self_signature": "NOT_REQUIRED",
+    }
+
+
 def _test_certificate_subject(common_name: str) -> x509.Name:
     return x509.Name([
         x509.NameAttribute(NameOID.COUNTRY_NAME, TEST_CERTIFICATE_COUNTRY),
