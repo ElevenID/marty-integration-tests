@@ -659,8 +659,17 @@ def test_oidf_mdoc_fixture_uses_the_public_mdoc_contract() -> None:
     assert {claim["claim_name"] for claim in requirement["requested_claims"]} <= template_claims
 
 
-def test_oidf_mdoc_bootstrap_resolves_a_managed_document_signer() -> None:
+@pytest.mark.parametrize("advertises_certificate_policy", [False, True])
+def test_oidf_mdoc_bootstrap_resolves_a_managed_document_signer(advertises_certificate_policy: bool) -> None:
     calls: list[tuple[str, str, dict | None]] = []
+    certificate_policy = {
+        "trust_anchor_validity": "SUPPLIED_ONLY",
+        "trust_anchor_constraints": "SUPPLIED_ONLY",
+        "direct_pin_self_signature": "NOT_REQUIRED",
+    }
+    profile = {"id": "trust-1"}
+    if advertises_certificate_policy:
+        profile["certificate_policy"] = certificate_policy
     responses = iter(
         [
             issuer_identity_response(key_purpose="mdoc_dsc", credential_format="MDOC"),
@@ -677,7 +686,7 @@ def test_oidf_mdoc_bootstrap_resolves_a_managed_document_signer() -> None:
             {"id": "revocation-1"},
             {"id": "template-1"},
             {"id": "template-1"},
-            {"id": "trust-1"},
+            profile,
             {"id": "issuer-entity-1"},
             {"id": "relationship-1"},
             {"id": "trust-1"},
@@ -694,6 +703,10 @@ def test_oidf_mdoc_bootstrap_resolves_a_managed_document_signer() -> None:
         method: str,
         json_body: dict | None = None,
     ) -> object:
+        if path == "/openapi.json":
+            assert method == "GET" and json_body is None
+            properties = {"certificate_policy": {}} if advertises_certificate_policy else {}
+            return {"components": {"schemas": {"schemas__trust_profile": {"properties": properties}}}}
         calls.append((path, method, json_body))
         return next(responses)
 
@@ -732,6 +745,10 @@ def test_oidf_mdoc_bootstrap_resolves_a_managed_document_signer() -> None:
     assert calls[13][2]["credential_requirements"][0]["trust_profile_id"] == "trust-1"
     trust_profile = calls[9][2]
     assert trust_profile["supported_formats"] == ["MDOC"]
+    if advertises_certificate_policy:
+        assert trust_profile["certificate_policy"] == certificate_policy
+    else:
+        assert "certificate_policy" not in trust_profile
     assert trust_profile["trust_sources"] == [
         {
             "source_type": "PINNED_ISSUER",
@@ -1285,6 +1302,9 @@ def test_mdoc_root_bootstrap_does_not_invent_a_document_signer_relationship() ->
     ])
 
     def request(_gateway: str, _session: str, path: str, *, method: str, json_body: dict | None = None) -> object:
+        if path == "/openapi.json":
+            assert method == "GET" and json_body is None
+            return {"components": {"schemas": {"schemas__trust_profile": {"properties": {}}}}}
         assert path != "/v1/issuer-entities"
         assert not path.endswith("/issuers")
         calls.append((path, method, json_body))

@@ -47,7 +47,10 @@ from .helpers.eudi_wallet_kit_client import (
 )
 from .helpers.gateway_client import GatewayClient, GatewayClientError
 from .helpers.mdoc_evidence import validate_issuer_signed_mdoc
-from .helpers.mdoc_test_certificate import create_disposable_mdoc_certificate_chain
+from .helpers.mdoc_test_certificate import (
+    create_disposable_mdoc_certificate_chain,
+    document_signer_certificate_policy,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -341,6 +344,7 @@ async def vp_mdoc_resources(authenticated_gateway_client: GatewayClient, vp_test
         )
         assert stored.get("issuer_did") == issuer["issuer_did"]
     with eudi_stage("mdoc-trust-profile-create"):
+        certificate_policy = document_signer_certificate_policy(await authenticated_gateway_client.openapi_document())
         trust_profile = await authenticated_gateway_client.create_trust_profile(
             organization_id=vp_test_org["id"],
             name=f"EUDI VP mDoc trust ({uuid.uuid4().hex[:6]})",
@@ -351,8 +355,11 @@ async def vp_mdoc_resources(authenticated_gateway_client: GatewayClient, vp_test
                     "description": ("Ephemeral trust anchor for the production-path EUDI interoperability lane"),
                 }
             ],
+            certificate_policy=certificate_policy,
             revocation_policy={"check_mode": "SKIP"},
         )
+        if certificate_policy is not None and trust_profile.get("certificate_policy") != certificate_policy:
+            raise ValueError("EUDI mdoc trust profile did not save its certificate policy")
     with eudi_stage("mdoc-trust-profile-activate"):
         trust_profile = await authenticated_gateway_client.activate_trust_profile(trust_profile["id"])
     with eudi_stage("mdoc-revocation-profile-create"):

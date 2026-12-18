@@ -281,6 +281,10 @@ class GatewayClient:
     # Trust Profiles
     # =============================================================================
 
+    async def openapi_document(self) -> Dict[str, Any]:
+        """Read the public contract exposed by this Gateway."""
+        return await self._request("GET", "/openapi.json")
+
     async def create_trust_profile(
         self,
         organization_id: str,
@@ -289,6 +293,7 @@ class GatewayClient:
         description: Optional[str] = None,
         profile_type: Optional[str] = None,
         trust_sources: Optional[List[Dict]] = None,
+        certificate_policy: Optional[Dict[str, str]] = None,
         allowed_algorithms: Optional[List[str]] = None,
         revocation_policy: Optional[Dict[str, Any]] = None,
         revocation_profile_id: Optional[str] = None,
@@ -310,6 +315,7 @@ class GatewayClient:
             "description": description,
             "profile_type": profile_type,
             "trust_sources": trust_sources,
+            "certificate_policy": certificate_policy,
             "allowed_algorithms": allowed_algorithms,
             "revocation_policy": revocation_policy,
             "revocation_profile_id": revocation_profile_id,
